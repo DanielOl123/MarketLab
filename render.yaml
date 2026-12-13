@@ -9,5 +9,7 @@ services:
     envVars:
       - key: MARKETLAB_REQUIRE_AUTH
         value: "1"
+      - key: MARKETLAB_USERNAME
+        sync: false
       - key: MARKETLAB_PASSWORD
         sync: false

@@ -46,3 +46,20 @@ def test_cloud_access(monkeypatch):
     assert c.get('/',auth=('marketlab','wrong')).status_code==401
     assert c.get('/',auth=('marketlab','test-only-long-password')).status_code==200
     assert c.post('/api/run',auth=('marketlab','test-only-long-password'),json={},headers={'sec-fetch-site':'cross-site'}).status_code==403
+
+def test_configured_pin_and_lockout(monkeypatch):
+    from app import _login_failures
+    _login_failures.clear()
+    monkeypatch.setenv('MARKETLAB_REQUIRE_AUTH','1')
+    monkeypatch.setenv('MARKETLAB_USERNAME','example')
+    monkeypatch.setenv('MARKETLAB_PASSWORD','0000')
+    monkeypatch.setenv('MARKETLAB_ALLOW_PIN','1')
+    c=TestClient(app)
+    try:
+        assert c.get('/').status_code==401
+        assert c.get('/',auth=('example','0000')).status_code==200
+        for _ in range(5):
+            assert c.get('/',auth=('example','wrong')).status_code==401
+        assert c.get('/',auth=('example','0000')).status_code==429
+    finally:
+        _login_failures.clear()

@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 # Fail closed on Render if the owner has not configured a strong password.
 # Local development remains usable without credentials.
 _attempts = deque()
+_login_failures = deque()
 _attempts_lock = threading.Lock()
 _MAX_BODY = 8 * 1024 * 1024
 
@@ -29,21 +30,37 @@ async def protect(request: Request, call_next):
         return await call_next(request)
     required = os.getenv('MARKETLAB_REQUIRE_AUTH') == '1' or bool(os.getenv('RENDER'))
     password = os.getenv('MARKETLAB_PASSWORD', '')
-    if required and len(password) < 16:
-        return JSONResponse({'detail': 'Set MARKETLAB_PASSWORD (at least 16 characters) in hosting environment'}, status_code=503)
+    username = os.getenv('MARKETLAB_USERNAME', 'marketlab')
+    allow_pin = os.getenv('MARKETLAB_ALLOW_PIN') == '1'
+    minimum = 4 if allow_pin else 16
+    if required and (len(password) < minimum or not username):
+        return JSONResponse({'detail': 'Configure login credentials in hosting environment'}, status_code=503)
     if password:
-        # Basic auth credentials travel only over HTTPS when deployed.
         authorization = request.headers.get('authorization', '')
-        valid = False
-        if authorization.lower().startswith('basic '):
-            try:
-                raw = base64.b64decode(authorization[6:], validate=True)
-                name, _, supplied = raw.partition(b':')
-                valid = secrets.compare_digest(name, b'marketlab') & secrets.compare_digest(supplied, password.encode('utf-8'))
-            except (ValueError, binascii.Error):
-                pass
+        challenge = {'WWW-Authenticate': 'Basic realm="MarketLab", charset="UTF-8"', 'Cache-Control': 'no-store'}
+        if not authorization:
+            return JSONResponse({'detail': 'Authentication required'}, status_code=401, headers=challenge)
+        now = time.monotonic()
+        # Global in-process lockout: do not compare guessed credentials during cooldown.
+        with _attempts_lock:
+            while _login_failures and now - _login_failures[0] >= 900:
+                _login_failures.popleft()
+            if len(_login_failures) >= 5:
+                return JSONResponse({'detail': 'Too many login attempts; try again later'}, status_code=429, headers={'Retry-After': str(max(1, math.ceil(900 - (now - _login_failures[0])))), 'Cache-Control': 'no-store'})
+            valid = False
+            if authorization.lower().startswith('basic '):
+                try:
+                    raw = base64.b64decode(authorization[6:], validate=True)
+                    name, sep, supplied = raw.partition(b':')
+                    valid = bool(sep) & secrets.compare_digest(name, username.encode('utf-8')) & secrets.compare_digest(supplied, password.encode('utf-8'))
+                except (ValueError, binascii.Error):
+                    pass
+            if not valid:
+                _login_failures.append(now)
+            else:
+                _login_failures.clear()
         if not valid:
-            return JSONResponse({'detail': 'Authentication required'}, status_code=401, headers={'WWW-Authenticate': 'Basic realm="MarketLab", charset="UTF-8"', 'Cache-Control': 'no-store'})
+            return JSONResponse({'detail': 'Authentication required'}, status_code=401, headers=challenge)
     if request.url.path.startswith('/api/'):
         now = time.monotonic()
         with _attempts_lock:
