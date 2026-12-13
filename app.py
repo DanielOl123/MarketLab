@@ -8,6 +8,71 @@ from engine import frame,indicators,clean,backtest
 
 app=FastAPI(title='MarketLab',version='0.3.0')
 
+import base64, binascii, secrets, threading
+from collections import deque
+from fastapi import Request
+from fastapi.responses import JSONResponse
+
+# Fail closed on Render if the owner has not configured a strong password.
+# Local development remains usable without credentials.
+_attempts = deque()
+_attempts_lock = threading.Lock()
+_MAX_BODY = 8 * 1024 * 1024
+
+@app.get('/health')
+def health():
+    return {'status': 'ok'}
+
+@app.middleware('http')
+async def protect(request: Request, call_next):
+    if request.url.path == '/health' and request.method == 'GET':
+        return await call_next(request)
+    required = os.getenv('MARKETLAB_REQUIRE_AUTH') == '1' or bool(os.getenv('RENDER'))
+    password = os.getenv('MARKETLAB_PASSWORD', '')
+    if required and len(password) < 16:
+        return JSONResponse({'detail': 'Set MARKETLAB_PASSWORD (at least 16 characters) in hosting environment'}, status_code=503)
+    if password:
+        # Basic auth credentials travel only over HTTPS when deployed.
+        authorization = request.headers.get('authorization', '')
+        valid = False
+        if authorization.lower().startswith('basic '):
+            try:
+                raw = base64.b64decode(authorization[6:], validate=True)
+                name, _, supplied = raw.partition(b':')
+                valid = secrets.compare_digest(name, b'marketlab') & secrets.compare_digest(supplied, password.encode('utf-8'))
+            except (ValueError, binascii.Error):
+                pass
+        if not valid:
+            return JSONResponse({'detail': 'Authentication required'}, status_code=401, headers={'WWW-Authenticate': 'Basic realm="MarketLab", charset="UTF-8"', 'Cache-Control': 'no-store'})
+    if request.url.path.startswith('/api/'):
+        now = time.monotonic()
+        with _attempts_lock:
+            while _attempts and now - _attempts[0] >= 60:
+                _attempts.popleft()
+            if len(_attempts) >= 120:
+                return JSONResponse({'detail': 'API request limit; retry in one minute'}, status_code=429, headers={'Retry-After': '60'})
+            _attempts.append(now)
+    if request.method == 'POST':
+        if request.headers.get('sec-fetch-site') == 'cross-site':
+            return JSONResponse({'detail': 'Cross-site requests denied'}, status_code=403)
+        if request.headers.get('content-type', '').split(';')[0].strip().lower() != 'application/json':
+            return JSONResponse({'detail': 'JSON required'}, status_code=415)
+        try:
+            length = int(request.headers.get('content-length', '-1'))
+        except ValueError:
+            length = -1
+        if length < 0:
+            return JSONResponse({'detail': 'Content-Length required'}, status_code=411)
+        if length > _MAX_BODY:
+            return JSONResponse({'detail': 'Request exceeds 8 MiB'}, status_code=413)
+    response = await call_next(request)
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['X-Frame-Options'] = 'DENY'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    return response
+
+
 def get(url,params=None):
     r=requests.get(url,params=params,timeout=15);r.raise_for_status();return r.json()
 

@@ -2,6 +2,14 @@
 
 Personal multi-market research terminal. Read-only market data and simulated trading; no live orders or brokerage credentials stored. This is a prototype, not a production-ready cloud service.
 
+## Free cloud deployment (Render)
+
+[Deploy MarketLab to Render](https://render.com/deploy?repo=https://github.com/DanielOl123/MarketLab)
+
+This repository includes a single free Docker web service in render.yaml. Sign in to Render with GitHub, review the plan (Free only), and enter a unique MARKETLAB_PASSWORD at least 16 characters long in the Blueprint setup. Do not commit the password or add it to the Dockerfile. Do not add a payment method if you want to avoid overage billing. If Render requires a payment method, stop rather than accept paid services.
+
+Open the assigned HTTPS URL. Browser authentication: username marketlab, password the value you entered. The public /health endpoint reveals only service status. On Render, the application fails closed if the password is missing or too short. No database or paid disk is provisioned. The service has an in-process 120 API requests/minute cap and 8 MiB POST body cap for the MVP. These are resource guardrails, not comprehensive production security. Free service sleeps when idle; browser watchlists remain device-local; IBKR gateway is not deployed. Cloud and external provider integration still need testing.
+
 ## Quick start
 
 Python 3.11+ (3.12 recommended):

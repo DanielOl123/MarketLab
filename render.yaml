@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: marketlab
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    healthCheckPath: /health
+    envVars:
+      - key: MARKETLAB_REQUIRE_AUTH
+        value: "1"
+      - key: MARKETLAB_PASSWORD
+        sync: false

@@ -34,3 +34,15 @@ def test_api():
 def test_bad_data():
     d=data([1,2]);d[1]['time']=d[0]['time'];
     with pytest.raises(ValueError):frame(d)
+
+def test_cloud_access(monkeypatch):
+    monkeypatch.setenv('MARKETLAB_REQUIRE_AUTH','1')
+    monkeypatch.delenv('MARKETLAB_PASSWORD',raising=False)
+    c=TestClient(app)
+    assert c.get('/health').status_code==200
+    assert c.get('/').status_code==503
+    monkeypatch.setenv('MARKETLAB_PASSWORD','test-only-long-password')
+    assert c.get('/api/demo').status_code==401
+    assert c.get('/',auth=('marketlab','wrong')).status_code==401
+    assert c.get('/',auth=('marketlab','test-only-long-password')).status_code==200
+    assert c.post('/api/run',auth=('marketlab','test-only-long-password'),json={},headers={'sec-fetch-site':'cross-site'}).status_code==403
