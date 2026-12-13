@@ -106,3 +106,5 @@ TradingView Lightweight Charts 5.3.0 (Apache-2.0, attribution retained, package 
 
 ## v0.8.1
 Classic canvas only; removed TradingView dependency and renderer selector. Last is an optional, removable live price-line indicator (enabled once for existing workspaces). Added searchable grouped built-in indicators; volume-dependent presets unavailable for Polymarket until actual volume is supported. All existing chart types and formula editing remain. ADX uses exponential Wilder-style smoothing; VWAP resets at UTC day boundaries and uses typical candle prices, not tick executions.
+
+Docker build runs a deterministic smoke check of every formula-based preset before publishing the image.

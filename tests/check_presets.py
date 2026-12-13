@@ -1,0 +1,15 @@
+"""Deterministic build-time smoke test for every built-in formula preset."""
+import json, math
+from engine import frame, indicators, evaluate
+checks=json.loads("[[\"ema20\",[{\"name\":\"ema20\",\"expr\":\"ema(close, 20)\"}]],[\"ema50\",[{\"name\":\"ema50\",\"expr\":\"ema(close, 50)\"}]],[\"sma200\",[{\"name\":\"sma200\",\"expr\":\"sma(close, 200)\"}]],[\"bollinger\",[{\"name\":\"bbmid\",\"expr\":\"sma(close, 20)\"},{\"name\":\"bbupper\",\"expr\":\"sma(close, 20) + 2 * std(close, 20)\"},{\"name\":\"bblower\",\"expr\":\"sma(close, 20) - 2 * std(close, 20)\"}]],[\"rsi14\",[{\"name\":\"rsi14\",\"expr\":\"rsi(close, 14)\"}]],[\"macd\",[{\"name\":\"macd\",\"expr\":\"ema(close, 12) - ema(close, 26)\"},{\"name\":\"signal\",\"expr\":\"ema(macd, 9)\"}]],[\"sma20\",[{\"name\":\"sma20\",\"expr\":\"sma(close, 20)\"}]],[\"sma50\",[{\"name\":\"sma50\",\"expr\":\"sma(close, 50)\"}]],[\"ema9\",[{\"name\":\"ema9\",\"expr\":\"ema(close, 9)\"}]],[\"ema200\",[{\"name\":\"ema200\",\"expr\":\"ema(close, 200)\"}]],[\"wma20\",[{\"name\":\"wma20\",\"expr\":\"wma(close, 20)\"}]],[\"atr14\",[{\"name\":\"atr14\",\"expr\":\"atr(14)\"}]],[\"stoch\",[{\"name\":\"stochk\",\"expr\":\"100 * (close - lowest(low, 14)) / (highest(high, 14) - lowest(low, 14))\"},{\"name\":\"stochd\",\"expr\":\"sma(stochk, 3)\"}]],[\"stochrsi\",[{\"name\":\"srsi\",\"expr\":\"100 * (rsi(close, 14) - lowest(rsi(close, 14), 14)) / (highest(rsi(close, 14), 14) - lowest(rsi(close, 14), 14))\"}]],[\"cci20\",[{\"name\":\"cci20\",\"expr\":\"cci(20)\"}]],[\"roc12\",[{\"name\":\"roc12\",\"expr\":\"roc(close, 12)\"}]],[\"momentum\",[{\"name\":\"mom10\",\"expr\":\"close - lag(close, 10)\"}]],[\"williams\",[{\"name\":\"willr\",\"expr\":\"-100 * (highest(high, 14) - close) / (highest(high, 14) - lowest(low, 14))\"}]],[\"donchian\",[{\"name\":\"donhi\",\"expr\":\"highest(high, 20)\"},{\"name\":\"donlo\",\"expr\":\"lowest(low, 20)\"},{\"name\":\"donmid\",\"expr\":\"(donhi + donlo) / 2\"}]],[\"keltner\",[{\"name\":\"kcmid\",\"expr\":\"ema(close, 20)\"},{\"name\":\"kchi\",\"expr\":\"kcmid + 2 * atr(10)\"},{\"name\":\"kclo\",\"expr\":\"kcmid - 2 * atr(10)\"}]],[\"adx14\",[{\"name\":\"adx14\",\"expr\":\"adx(14)\"}]],[\"obv\",[{\"name\":\"obv_line\",\"expr\":\"obv()\"}]],[\"mfi14\",[{\"name\":\"mfi14\",\"expr\":\"mfi(14)\"}]],[\"vwma20\",[{\"name\":\"vwma20\",\"expr\":\"sma(close * volume, 20) / sma(volume, 20)\"}]],[\"vwap\",[{\"name\":\"vwap_day\",\"expr\":\"vwap()\"}]],[\"awesome\",[{\"name\":\"ao\",\"expr\":\"sma((high + low) / 2, 5) - sma((high + low) / 2, 34)\"}]],[\"std20\",[{\"name\":\"std20\",\"expr\":\"std(close, 20)\"}]]]")
+rows=[]
+for i in range(420):
+    p=100+i*0.15+math.sin(i/5)*4
+    rows.append(dict(time=1700000000+i*60,open=p-.2,high=p+1,low=p-1,close=p,volume=100+i%31))
+d=frame(rows)
+for name,specs in checks:
+    result=indicators(d,specs)
+    for k,v in result.items():
+        assert len(v)==len(d) and v.notna().any(), (name,k)
+assert abs(evaluate('wma(close, 3)',d).iloc[2]-(rows[0]['close']+2*rows[1]['close']+3*rows[2]['close'])/6)<1e-8
+print(f'INDICATOR SMOKE CHECK: {len(checks)} formula presets passed')
