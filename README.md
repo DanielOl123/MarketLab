@@ -95,3 +95,6 @@ Polymarket price history and trade fallback use the current Data API v2 (token_i
 
 ## v0.6.2
 Polymarket candles aggregate recent actual executions from the v2 trade feed (up to 500 records per condition; first/last candle may be partial, missing intervals not filled, volume unavailable). Quote polling every five seconds when visible; separate price line, no midpoint fabricated into OHLC. If trade history is unavailable, the sampled line remains available. Lower indicator free X/Y panning restored. No default market on an empty workspace; explicitly chosen markets are restored locally.
+
+## v0.7
+Automatically selects highest reported 24-hour volume contract on Polymarket (Yes where available) and highest comparable USD-equivalent 24h spot turnover on Kraken when switching sources. Polymarket cursor history progressively loads up to 50 pages / 25,000 retained trades, with up to 5,000 displayed bars. Cache is in memory and evicts old markets, with no paid persistence. Kraken spot REST history is still limited to 720 native bars; IBKR remains disconnected. User-selected market is restored on reload.

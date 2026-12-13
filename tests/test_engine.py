@@ -106,3 +106,10 @@ def test_polymarket_trade_candles():
     bars=trade_candles(trades,'minute',1)
     assert len(bars)==1 and bars[0]['trade_count']==3
     assert (bars[0]['open'],bars[0]['high'],bars[0]['low'],bars[0]['close'])==(.2,.8,.2,.5)
+
+def test_archive_page_cursor():
+    from app import next_cursor,trade_page
+    assert next_cursor({'pagination':{'next_cursor':'next'}})=='next'
+    assert next_cursor({'pagination':{}}) is None
+    data={'data':[{'sequence_id':2,'token_id':'1','timestamp':122,'price':.6},{'sequence_id':1,'token_id':'1','timestamp':121,'price':.4}]}
+    assert [v[0] for v in trade_page(data,'1')]==['seq:1','seq:2']

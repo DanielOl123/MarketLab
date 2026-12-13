@@ -8,10 +8,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.6.2')
+app=FastAPI(title='MarketLab',version='0.7.0')
 
 import base64, binascii, secrets, threading
-from collections import deque
+from collections import deque, OrderedDict
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
@@ -145,6 +145,77 @@ def ibkr_search(q: str = Query(min_length=1,max_length=100)):
         return out[:30]
     except Exception:
         raise HTTPException(502,'IBKR search unavailable. Check gateway session and permissions.')
+
+@lru_cache(maxsize=4)
+def kraken_leader(slot):
+    # Compare quote turnover in USD, rather than incomparable base-asset units.
+    pairs=get('https://api.kraken.com/0/public/AssetPairs')['result']
+    tickers=get('https://api.kraken.com/0/public/Ticker')['result']
+    by_key={}
+    for key,p in pairs.items():
+        if p.get('status') not in (None,'online') or '/' not in str(p.get('wsname','')):continue
+        for alias in (key,p.get('altname'),p.get('wsname')):
+            if alias:by_key[alias]=p
+    # Compute USD conversion via observed 24h VWAP for directly traded USD quotes.
+    rates={'USD':1.0}
+    for key,v in tickers.items():
+        p=by_key.get(key)
+        if not p:continue
+        base,quote=p['wsname'].split('/',1)
+        if quote=='USD':
+            try:
+                price=float(v['p'][1])
+                if price>0 and math.isfinite(price):rates[base]=price
+            except (KeyError,ValueError,TypeError,IndexError):pass
+    best=None
+    for key,v in tickers.items():
+        p=by_key.get(key)
+        if not p:continue
+        base,quote=p['wsname'].split('/',1)
+        if quote not in rates:continue
+        try:
+            turnover=float(v['v'][1])*float(v['p'][1])*rates[quote]
+            if math.isfinite(turnover) and turnover>0 and (best is None or turnover>best['volume24h']):
+                best={'id':p.get('altname') or key,'label':p['wsname'].replace('XBT','BTC'),'volume24h':turnover,'volume_label':'24h USD-equivalent turnover (comparable quoted pairs)'}
+        except (KeyError,ValueError,TypeError,IndexError):pass
+    if not best:raise ValueError('No comparable Kraken turnover')
+    return best
+
+@app.get('/api/kraken/top')
+def top_kraken():
+    try:return kraken_leader(int(time.time()//120))
+    except Exception as exc:
+        log.warning('Kraken top market: %s',safe_upstream_error(exc))
+        raise HTTPException(502,'Unable to rank Kraken markets by 24h turnover')
+
+@lru_cache(maxsize=4)
+def polymarket_leader(slot):
+    import json
+    markets=get('https://gamma-api.polymarket.com/markets',{'active':'true','closed':'false','limit':30,'order':'volume24hr','ascending':'false'})
+    best=None
+    for m in markets if isinstance(markets,list) else []:
+        if m.get('closed') or m.get('active') is False or m.get('acceptingOrders') is False:continue
+        try:
+            tokens=m.get('clobTokenIds') or [];outcomes=m.get('outcomes') or []
+            if isinstance(tokens,str):tokens=json.loads(tokens)
+            if isinstance(outcomes,str):outcomes=json.loads(outcomes)
+            if not tokens or len(tokens)!=len(outcomes):continue
+            vol=float(m.get('volume24hr') or m.get('volume_24hr') or 0)
+            if not math.isfinite(vol) or vol<=0:continue
+            # Volume is for the contract, not the individual outcome. Prefer Yes when present.
+            i=next((i for i,o in enumerate(outcomes) if str(o).lower()=='yes'),0)
+            item={'id':str(tokens[i]),'condition':str(m.get('conditionId') or ''),'label':str(m.get('question','Market'))+' — '+str(outcomes[i]),'volume24h':vol,'volume_label':'24h contract volume (USD)'}
+            if best is None or vol>best['volume24h']:best=item
+        except (ValueError,TypeError,IndexError):continue
+    if not best:raise ValueError('No ranked active contract')
+    return best
+
+@app.get('/api/polymarket/top')
+def top_poly():
+    try:return polymarket_leader(int(time.time()//120))
+    except Exception as exc:
+        log.warning('Polymarket top market: %s',safe_upstream_error(exc))
+        raise HTTPException(502,'Unable to rank active Polymarket contracts')
 
 NATIVE_INTERVALS=(1,5,15,30,60,240,1440,10080)
 def timeframe(value):
@@ -282,12 +353,75 @@ def trade_candles(trades,unit,n):
         else:out.append(dict(row(b,price,price,price,price,0),trade_count=1))
     return out[-5000:]
 
-@lru_cache(maxsize=32)
+# Shared bounded archive: recent page refreshed every 5 s; one older page per
+# request at most every 5 s. Preserve provider cursor and individual execution identity.
+_poly_archives=OrderedDict()
+_poly_archive_lock=threading.Lock()
+_POLY_MAX_RECORDS=25000
+_POLY_MAX_PAGES=50
+
+def trade_page(payload,token):
+    import json,hashlib
+    result=[]
+    for item in reversed(payload.get('data',[])):
+        parsed=parse_poly_trades({'data':[item]},int(time.time()),token)
+        if not parsed:continue
+        seq=item.get('sequence_id')
+        if seq is None:seq=item.get('id')
+        key='seq:'+str(seq) if seq is not None else hashlib.sha256(json.dumps(item,sort_keys=True,separators=(',',':'),default=str).encode()).hexdigest()
+        result.append((key,parsed[0][0],parsed[0][1]))
+    return result
+
+def archive_state(token,condition):
+    key=(token,condition)
+    with _poly_archive_lock:
+        if key not in _poly_archives:
+            _poly_archives[key]={'lock':threading.Lock(),'records':{},'cursor':None,'started':False,'done':False,'pages':0,'next_at':0,'latest_slot':-1,'error':False}
+        _poly_archives.move_to_end(key)
+        while len(_poly_archives)>6:_poly_archives.popitem(last=False)
+        return _poly_archives[key]
+
+def next_cursor(payload):
+    return (payload.get('pagination') or {}).get('next_cursor') or payload.get('next_cursor')
+
+def archive_snapshot(state):
+    items=sorted(state['records'].values(),key=lambda x:x[0])
+    return items,{'pages':state['pages'],'trades':len(items),'complete':state['done'],'limit':state['pages']>=_POLY_MAX_PAGES or len(items)>=_POLY_MAX_RECORDS,'error':state['error']}
+
 def recent_poly_trades(token,condition,slot):
     if not condition:condition=poly_market(token,slot//30).get('conditionId','')
-    if not re.fullmatch(r'0x[0-9a-fA-F]{64}',condition or ''):return []
-    response=get('https://data-api.polymarket.com/v2/trades',{'condition':condition,'limit':500})
-    return parse_poly_trades(response,int(time.time()),token)
+    if not re.fullmatch(r'0x[0-9a-fA-F]{64}',condition or ''):return [],{}
+    state=archive_state(token,condition)
+    with state['lock']:
+        if state['latest_slot']!=slot:
+            try:
+                response=get('https://data-api.polymarket.com/v2/trades',{'condition':condition,'limit':500})
+                for k,ts,p in trade_page(response,token):state['records'][k]=(ts,p)
+                state['latest_slot']=slot
+                if not state['started']:
+                    state.update(started=True,cursor=next_cursor(response),pages=1,done=not next_cursor(response),next_at=time.monotonic()+2)
+            except Exception as exc:
+                log.warning('Polymarket live trades: %s',safe_upstream_error(exc))
+                if not state['records']:raise
+        if state['started'] and state['cursor'] and not state['done'] and state['pages']<_POLY_MAX_PAGES and len(state['records'])<_POLY_MAX_RECORDS and time.monotonic()>=state['next_at']:
+            state['next_at']=time.monotonic()+5
+            try:
+                previous=state['cursor']
+                payload=get('https://data-api.polymarket.com/v2/trades',{'condition':condition,'limit':500,'cursor':previous})
+                for k,ts,p in trade_page(payload,token):state['records'][k]=(ts,p)
+                state['pages']+=1
+                cursor=next_cursor(payload)
+                state['cursor']=cursor
+                state['done']=not cursor
+                if cursor==previous:state['error']=True;state['next_at']=time.monotonic()+60
+                else:state['error']=False
+            except Exception as exc:
+                state['error']=True;state['next_at']=time.monotonic()+30
+                log.warning('Polymarket older trades: %s',safe_upstream_error(exc))
+        if len(state['records'])>_POLY_MAX_RECORDS:
+            remove=sorted(state['records'],key=lambda k:state['records'][k][0])[:len(state['records'])-_POLY_MAX_RECORDS]
+            for k in remove:del state['records'][k]
+        return archive_snapshot(state)
 
 @lru_cache(maxsize=32)
 def poly_history(token,fidelity,condition,slot):
@@ -350,12 +484,12 @@ def poly(token:str=Query(min_length=1,max_length=100),fidelity:str=Query(default
         unit,n,base=timeframe(fidelity)
     except ValueError as exc:raise HTTPException(400,str(exc))
     now=int(time.time())
-    trades=[]
-    try:trades=recent_poly_trades(token,condition,now//5)
+    trades=[];archive={}
+    try:trades,archive=recent_poly_trades(token,condition,now//5)
     except Exception as exc:log.warning('Polymarket candle trades upstream: %s',safe_upstream_error(exc))
     rows=trade_candles(trades,unit,n)
     kind='poly_ohlc' if rows else 'observations'
-    source='Recent executed trades · OHLC (limited trade window, no volume)'
+    source='Executed trades · OHLC (no volume)'
     if not rows:
         resolution=min(n,1440) if unit=='minute' else 1440
         points,source=poly_history(token,resolution,condition,now//60)
@@ -376,9 +510,9 @@ def poly(token:str=Query(min_length=1,max_length=100),fidelity:str=Query(default
             p=float(prices[list(map(str,ids)).index(token)])
             if 0<=p<=1:quote,quote_type=p,'Gamma snapshot (time unavailable)'
         except Exception:pass
-    log.info('Polymarket chart result: %d %s; source=%s; quote=%s',len(rows),kind,source,quote_type or 'unavailable')
+    log.info('Polymarket chart result: %d %s; archive pages=%s trades=%s complete=%s; quote=%s',len(rows),kind,archive.get('pages'),archive.get('trades'),archive.get('complete'),quote_type or 'unavailable')
     return {'rows':rows,'kind':kind,'label':'Polymarket','history_source':source,
-            'quote':quote,'quote_type':quote_type,'updated':now,'trade_time':trade_time,
+            'quote':quote,'quote_type':quote_type,'updated':now,'trade_time':trade_time,'archive':archive,'first_trade_time':int(trades[0][0]) if trades else None,'bar_seconds':n*60 if unit=='minute' else n*604800 if unit=='week' else n*2629746,
             'live':quote_type=='midpoint','quote_available':quote is not None,
             'notice':None if len(rows)>=2 else 'Limited history at this interval; try another timeframe.'}
 
