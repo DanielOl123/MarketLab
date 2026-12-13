@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.8.5')
+app=FastAPI(title='MarketLab',version='0.8.6')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -108,29 +108,33 @@ def demo():
         o=p;p=max(1,p*(1+.001+.012*math.sin(i/17)+rng.gauss(0,.009)));rows.append(row(1704067200+i*3600,o,max(o,p)*1.003,min(o,p)*.997,p,rng.randint(10,500)))
     return {'rows':rows,'kind':'ohlcv','label':'DEMO — synthetic data'}
 
-_pair_cache = {'until': 0, 'pairs': []}
+@lru_cache(maxsize=3)
+def kraken_pairs(slot):
+    data=get('https://api.kraken.com/0/public/AssetPairs')
+    if data.get('error'):raise ValueError('Kraken markets unavailable')
+    pairs=[]
+    for key,item in data['result'].items():
+        symbol=item.get('wsname') or ''
+        if item.get('status') not in (None,'online') or '/' not in symbol:continue
+        base,quote=symbol.split('/',1)
+        pairs.append({'id':item.get('altname') or key,'label':symbol.replace('XBT','BTC'),
+                      'ticker_key':key,'base_unit':base,'quote_unit':quote})
+    return pairs
+
 @app.get('/api/kraken/search')
 def kraken_search(q: str = Query(min_length=1,max_length=100)):
     try:
-        if time.monotonic() >= _pair_cache['until']:
-            data=get('https://api.kraken.com/0/public/AssetPairs')
-            if data.get('error'): raise ValueError('Kraken search unavailable')
-            pairs=[]
-            for key, item in data['result'].items():
-                symbol=item.get('wsname') or item.get('altname') or key
-                if item.get('status') not in (None,'online') or not symbol: continue
-                pairs.append({'id':item.get('altname') or key,'label':symbol.replace('XBT','BTC'),'ticker_key':key,'quote_unit':symbol.split('/')[-1] if '/' in symbol else ''})
-            _pair_cache.update(until=time.monotonic()+300,pairs=pairs)
+        pairs=kraken_pairs(int(time.time()//300))
         normalize=lambda v: ''.join(c for c in v.upper().replace('XBT','BTC') if c.isalnum())
         term=normalize(q)
-        if not term: return []
-        rows=[p for p in _pair_cache['pairs'] if term in normalize(p['label']) or term in normalize(p['id'])]
-        matches=sorted(rows,key=lambda p:(normalize(p['label'])!=term,not normalize(p['label']).startswith(term),not p['label'].endswith('/USD'),p['label']))[:30]
-        tickers={}
-        if matches:
-            try:tickers=kraken_tickers(int(time.time()//5))
-            except Exception:pass
-        return [{**p,'price':ticker_price(tickers.get(p['ticker_key']) or tickers.get(p['id']) or {}),'price_type':'last trade'} for p in matches]
+        if not term:return []
+        matches=[p for p in pairs if term in normalize(p['label']) or term in normalize(p['id'])]
+        matches=sorted(matches,key=lambda p:(normalize(p['label'])!=term,not normalize(p['label']).startswith(term),p['quote_unit']!='USDC',p['label']))[:30]
+        try:
+            prices,rates=kraken_price_context(int(time.time()//5))
+        except Exception:
+            prices,rates={},{}
+        return [kraken_result(p,prices,rates) for p in matches]
     except Exception:
         raise HTTPException(502,'Kraken market search is temporarily unavailable')
 
@@ -175,53 +179,76 @@ def outcome_prices(m):
         return [finite_price(p,1) for p in raw] if isinstance(raw,list) else []
     except (ValueError,TypeError):return []
 
+def usdc_rates(pairs,tickers):
+    """Use actual Kraken spot prices, direct USDC first, then up to two liquid intermediates."""
+    edges=[]
+    for p in pairs:
+        v=tickers.get(p['ticker_key']) or tickers.get(p['id']) or {}
+        price=ticker_price(v)
+        if not price or not math.isfinite(price):continue
+        b,q=p['base_unit'],p['quote_unit']
+        if b==q:continue
+        edges.append((b,q,price))
+        edges.append((q,b,1/price))
+    rates={'USDC':1.}
+    for b,q,p in edges:
+        if q=='USDC' and b not in rates:rates[b]=p
+    # Prefer directly quoted conversions; never assume a stablecoin peg.
+    intermediates=('USD','USDT','EUR','XBT','ETH','GBP')
+    for _ in range(2):
+        before=dict(rates)
+        for anchor in intermediates:
+            if anchor not in before:continue
+            for b,q,p in edges:
+                if q==anchor and b not in rates:rates[b]=p*before[anchor]
+        if len(before)==len(rates):break
+    return rates
+
 @lru_cache(maxsize=4)
-def kraken_leader(slot):
-    # Compare quote turnover in USD, rather than incomparable base-asset units.
-    pairs=get('https://api.kraken.com/0/public/AssetPairs')['result']
-    tickers=kraken_tickers(int(time.time()//5))
-    by_key={}
-    for key,p in pairs.items():
-        if p.get('status') not in (None,'online') or '/' not in str(p.get('wsname','')):continue
-        for alias in (key,p.get('altname'),p.get('wsname')):
-            if alias:by_key[alias]=p
-    # Compute USD conversion via observed 24h VWAP for directly traded USD quotes.
-    rates={'USD':1.0}
-    for key,v in tickers.items():
-        p=by_key.get(key)
-        if not p:continue
-        base,quote=p['wsname'].split('/',1)
-        if quote=='USD':
-            try:
-                price=float(v['p'][1])
-                if price>0 and math.isfinite(price):rates[base]=price
-            except (KeyError,ValueError,TypeError,IndexError):pass
-    best=None
-    for key,v in tickers.items():
-        p=by_key.get(key)
-        if not p:continue
-        base,quote=p['wsname'].split('/',1)
-        if quote not in rates:continue
-        try:
-            turnover=float(v['v'][1])*float(v['p'][1])*rates[quote]
-            if math.isfinite(turnover) and turnover>0 and (best is None or turnover>best['volume24h']):
-                best={'id':p.get('altname') or key,'label':p['wsname'].replace('XBT','BTC'),'volume24h':turnover,'volume_label':'24h USD-equivalent turnover (comparable quoted pairs)'}
-        except (KeyError,ValueError,TypeError,IndexError):pass
-    if not best:raise ValueError('No comparable Kraken turnover')
-    return best
+def kraken_price_context(slot):
+    pairs=kraken_pairs(int(time.time()//300))
+    tickers=kraken_tickers(slot)
+    return tickers,usdc_rates(pairs,tickers)
+
+def kraken_result(p,tickers,rates):
+    tick=tickers.get(p['ticker_key']) or tickers.get(p['id']) or {}
+    native=ticker_price(tick)
+    rate=rates.get(p['quote_unit'])
+    price=finite_price(native*rate) if native is not None and rate is not None else None
+    turnover=None
+    try:
+        if rate is not None:turnover=finite_price(float(tick['v'][1])*float(tick['p'][1])*rate)
+    except (KeyError,IndexError,ValueError,TypeError,OverflowError):pass
+    return {**p,'price':price,'native_price':native,'price_unit':'USDC',
+            'price_type':'Last trade (USDC equivalent)' if p['quote_unit']!='USDC' else 'Last trade',
+            'volume24h':turnover,'volume_unit':'USDC'}
+
+@lru_cache(maxsize=4)
+def kraken_ranked(slot):
+    pairs=kraken_pairs(int(time.time()//300))
+    tickers,rates=kraken_price_context(slot)
+    ranked=[kraken_result(p,tickers,rates) for p in pairs]
+    ranked=[p for p in ranked if p['volume24h'] is not None and p['volume24h']>0]
+    return sorted(ranked,key=lambda p:p['volume24h'],reverse=True)[:30]
+
+@app.get('/api/kraken/popular')
+def popular_kraken():
+    try:return kraken_ranked(int(time.time()//5))[:20]
+    except Exception as exc:
+        log.warning('Kraken popular markets: %s',safe_upstream_error(exc))
+        raise HTTPException(502,'Unable to rank Kraken markets by 24h turnover')
 
 @app.get('/api/kraken/top')
 def top_kraken():
-    try:return kraken_leader(int(time.time()//120))
-    except Exception as exc:
-        log.warning('Kraken top market: %s',safe_upstream_error(exc))
-        raise HTTPException(502,'Unable to rank Kraken markets by 24h turnover')
+    result=popular_kraken()
+    if not result:raise HTTPException(502,'No ranked Kraken market available')
+    return result[0]
 
 @lru_cache(maxsize=4)
-def polymarket_leader(slot):
+def polymarket_ranked(slot):
     import json
     markets=get('https://gamma-api.polymarket.com/markets',{'active':'true','closed':'false','limit':30,'order':'volume24hr','ascending':'false'})
-    best=None
+    ranked=[]
     for m in markets if isinstance(markets,list) else []:
         if m.get('closed') or m.get('active') is False or m.get('acceptingOrders') is False:continue
         try:
@@ -231,20 +258,28 @@ def polymarket_leader(slot):
             if not tokens or len(tokens)!=len(outcomes):continue
             vol=float(m.get('volume24hr') or m.get('volume_24hr') or 0)
             if not math.isfinite(vol) or vol<=0:continue
-            # Volume is for the contract, not the individual outcome. Prefer Yes when present.
-            i=next((i for i,o in enumerate(outcomes) if str(o).lower()=='yes'),0)
-            item={'id':str(tokens[i]),'condition':str(m.get('conditionId') or ''),'label':str(m.get('question','Market'))+' — '+str(outcomes[i]),'volume24h':vol,'volume_label':'24h contract volume (USD)'}
-            if best is None or vol>best['volume24h']:best=item
+            prices=outcome_prices(m)
+            indexes=sorted(range(len(outcomes)),key=lambda i:str(outcomes[i]).lower()!='yes')
+            results=[{'id':str(tokens[i]),'condition':str(m.get('conditionId') or ''),
+                      'label':str(m.get('question','Market'))+' — '+str(outcomes[i]),
+                      'price':prices[i] if i<len(prices) else None,'price_type':'Gamma outcome price',
+                      'volume24h':vol,'volume_unit':'USD'} for i in indexes]
+            ranked.append((vol,results))
         except (ValueError,TypeError,IndexError):continue
-    if not best:raise ValueError('No ranked active contract')
-    return best
+    return [result for _,group in sorted(ranked,key=lambda x:x[0],reverse=True)[:15] for result in group]
+
+@app.get('/api/polymarket/popular')
+def popular_poly():
+    try:return polymarket_ranked(int(time.time()//30))
+    except Exception as exc:
+        log.warning('Polymarket popular markets: %s',safe_upstream_error(exc))
+        raise HTTPException(502,'Unable to rank active Polymarket contracts')
 
 @app.get('/api/polymarket/top')
 def top_poly():
-    try:return polymarket_leader(int(time.time()//120))
-    except Exception as exc:
-        log.warning('Polymarket top market: %s',safe_upstream_error(exc))
-        raise HTTPException(502,'Unable to rank active Polymarket contracts')
+    result=popular_poly()
+    if not result:raise HTTPException(502,'No ranked active contract')
+    return result[0]
 
 NATIVE_INTERVALS=(1,5,15,30,60,240,1440,10080)
 def timeframe(value):
@@ -299,7 +334,20 @@ def kraken(pair:str=Query(default='XBTUSD',min_length=1,max_length=30),interval:
         rows=data if (unit=='minute' and n==base) or (unit=='week' and n==1) else aggregate(data,unit,n,base)
         if len(rows)<2: raise ValueError('Insufficient history for this interval')
         frame(rows)
-        return {'rows':rows,'kind':'ohlcv','label':f'Kraken {pair}','live':True,'updated':int(time.time()),'base_interval':base,'partial_last':True,'volume_unit':'base asset','turnover_unit':'quote asset'}
+        meta={}
+        try:
+            key=pair.upper().replace('/','').replace('-','')
+            p=next((x for x in kraken_pairs(int(time.time()//300)) if key in (x['id'].upper(),x['ticker_key'].upper(),x['label'].upper().replace('/',''))),None)
+            if p:
+                meta={'price_unit':p['quote_unit'],'volume_unit':p['base_unit'],'turnover_unit':p['quote_unit']}
+                try:
+                    tickers,rates=kraken_price_context(int(time.time()//5))
+                    rate=rates.get(p['quote_unit'])
+                    if rate is not None:meta['price_usdc']=finite_price(rows[-1]['close']*rate)
+                except Exception:pass
+                if p['quote_unit']=='USDC':meta['price_usdc']=rows[-1]['close']
+        except Exception:pass
+        return {'rows':rows,'kind':'ohlcv','label':f'Kraken {pair}','live':True,'updated':int(time.time()),'base_interval':base,'partial_last':True,'volume_unit':'base asset','turnover_unit':'quote asset',**meta}
     except ValueError as e:raise HTTPException(400,str(e))
     except Exception as exc:
         logging.getLogger('uvicorn.error').warning('Kraken upstream: %s',safe_upstream_error(exc))

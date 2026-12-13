@@ -120,3 +120,6 @@ Both adapters use all verified public data available within the free hosting lim
 
 ## v0.8.5
 First visit to an unused source selects its highest comparable 24-hour turnover market; subsequent visits restore the last selected instrument and interval. Kraken search results include a cached exchange last-trade price in the pair quote currency (5-second cache), Polymarket results include the corresponding Gamma outcome-price snapshot (percent, not a guaranteed executable quote). Missing prices show a dash. Focusing search clears the prior query and cancels outstanding search/default requests, without clearing the selected chart. IBKR remains disconnected.
+
+## v0.8.6
+Empty/focused market search opens ranked 24h volume lists, including price and turnover. Kraken prices in search and the chart headline are USDC equivalents based on actual spot conversion rates; historical candles and formula inputs retain the selected pair's original quote currency (explicitly labeled), avoiding retroactive conversion at today's rate. Native USDC pairs use their actual quote directly. No assumed peg or fabricated rates; missing conversion shows a dash. Polymarket popular search ranks contracts, shows both outcomes with shared contract turnover. Chart type order: Candles, Heikin Ashi, Line, Area. Per-source remembered choices remain unchanged.

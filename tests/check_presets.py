@@ -48,3 +48,13 @@ assert outcome_prices({'outcomePrices':'["0.72","0.28"]'})==[.72,.28]
 assert outcome_prices({'outcomePrices':['0','1','NaN','2']})==[0.,1.,None,None]
 assert outcome_prices({'outcomePrices':'invalid'})==[]
 print('SEARCH PRICE CHECK: passed')
+
+from app import usdc_rates,kraken_result
+pairs=[{'id':'USDCUSD','ticker_key':'USDCUSD','base_unit':'USDC','quote_unit':'USD'},{'id':'XBTUSD','ticker_key':'XXBTZUSD','base_unit':'XBT','quote_unit':'USD'},{'id':'ETHUSDC','ticker_key':'ETHUSDC','base_unit':'ETH','quote_unit':'USDC'}]
+ticks={'USDCUSD':{'c':['0.98']},'XXBTZUSD':{'c':['98000'],'v':['0','2'],'p':['0','97000']},'ETHUSDC':{'c':['3000']}}
+rates=usdc_rates(pairs,ticks)
+assert abs(rates['USD']-1/.98)<1e-10
+assert abs(kraken_result(pairs[1],ticks,rates)['price']-100000)<1e-8
+assert kraken_result(pairs[2],ticks,rates)['price']==3000
+assert kraken_result(pairs[1],ticks,{'USDC':1})['price'] is None
+print('USDC MARKET RANKING CHECK: passed')
