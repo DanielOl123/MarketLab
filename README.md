@@ -92,3 +92,6 @@ Grouped timeframe buttons; keyboard-aware result list; up to four independent ch
 
 ## v0.6.1
 Polymarket price history and trade fallback use the current Data API v2 (token_id, bucket_seconds and cursor). Lower indicators support horizontal-only panning, centered Y zoom, draggable height, date and value readout. A one-time public feed check logs real Kraken and Polymarket results at service startup.
+
+## v0.6.2
+Polymarket candles aggregate recent actual executions from the v2 trade feed (up to 500 records per condition; first/last candle may be partial, missing intervals not filled, volume unavailable). Quote polling every five seconds when visible; separate price line, no midpoint fabricated into OHLC. If trade history is unavailable, the sampled line remains available. Lower indicator free X/Y panning restored. No default market on an empty workspace; explicitly chosen markets are restored locally.

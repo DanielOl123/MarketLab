@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.6.1')
+app=FastAPI(title='MarketLab',version='0.6.2')
 
 import base64, binascii, secrets, threading
 from collections import deque
@@ -254,6 +254,41 @@ def parse_poly_points(payload, now, token=None):
         except (KeyError,ValueError,TypeError,OverflowError):continue
     return result
 
+def parse_poly_trades(payload,now,token):
+    # Preserve all executions, including multiple fills in the same second.
+    if not isinstance(payload,dict) or not isinstance(payload.get('data'),list):
+        raise ValueError('Unexpected trade payload')
+    result=[]
+    for item in reversed(payload['data']):
+        try:
+            if str(item.get('token_id'))!=token:continue
+            raw=item['timestamp']
+            if isinstance(raw,str) and not raw.replace('.','',1).isdigit():
+                ts=datetime.fromisoformat(raw.replace('Z','+00:00')).timestamp()
+            else:
+                ts=float(raw)
+                if ts>10**12:ts/=1000
+            price=float(item['price'])
+            if math.isfinite(ts) and math.isfinite(price) and 0<=price<=1 and 0<ts<=now+60:result.append((ts,price))
+        except (KeyError,ValueError,TypeError,OverflowError):continue
+    return sorted(result,key=lambda x:x[0])
+
+def trade_candles(trades,unit,n):
+    out=[]
+    for ts,price in trades:
+        b=bucket(int(ts),unit,n)
+        if out and out[-1]['time']==b:
+            r=out[-1];r['high']=max(r['high'],price);r['low']=min(r['low'],price);r['close']=price;r['trade_count']+=1
+        else:out.append(dict(row(b,price,price,price,price,0),trade_count=1))
+    return out[-5000:]
+
+@lru_cache(maxsize=32)
+def recent_poly_trades(token,condition,slot):
+    if not condition:condition=poly_market(token,slot//30).get('conditionId','')
+    if not re.fullmatch(r'0x[0-9a-fA-F]{64}',condition or ''):return []
+    response=get('https://data-api.polymarket.com/v2/trades',{'condition':condition,'limit':500})
+    return parse_poly_trades(response,int(time.time()),token)
+
 @lru_cache(maxsize=32)
 def poly_history(token,fidelity,condition,slot):
     now=int(time.time())
@@ -314,26 +349,38 @@ def poly(token:str=Query(min_length=1,max_length=100),fidelity:str=Query(default
     try:
         unit,n,base=timeframe(fidelity)
     except ValueError as exc:raise HTTPException(400,str(exc))
-    resolution=min(n,1440) if unit=='minute' else 1440
-    points,source=poly_history(token,resolution,condition,int(time.time()//60))
-    grouped={}
-    for ts,p in sorted(points.items()):grouped[bucket(ts,unit,n)]=row(ts,p,p,p,p,0)
-    rows=list(grouped.values())[-5000:]
-    quote,quote_type=poly_quote(token,int(time.time()//10))
+    now=int(time.time())
+    trades=[]
+    try:trades=recent_poly_trades(token,condition,now//5)
+    except Exception as exc:log.warning('Polymarket candle trades upstream: %s',safe_upstream_error(exc))
+    rows=trade_candles(trades,unit,n)
+    kind='poly_ohlc' if rows else 'observations'
+    source='Recent executed trades · OHLC (limited trade window, no volume)'
+    if not rows:
+        resolution=min(n,1440) if unit=='minute' else 1440
+        points,source=poly_history(token,resolution,condition,now//60)
+        grouped={}
+        for ts,p in sorted(points.items()):grouped[bucket(ts,unit,n)]=row(ts,p,p,p,p,0)
+        rows=list(grouped.values())[-5000:]
+    quote,quote_type=poly_quote(token,now//5)
+    trade_time=int(trades[-1][0]) if trades else None
+    if quote is None and trades:
+        quote,quote_type=trades[-1][1],'last observed trade'
     if quote is None and not rows:
         try:
             import json
-            m=poly_market(token,int(time.time()//300))
+            m=poly_market(token,now//300)
             ids=m.get('clobTokenIds',[]);prices=m.get('outcomePrices',[])
             if isinstance(ids,str):ids=json.loads(ids)
             if isinstance(prices,str):prices=json.loads(prices)
             p=float(prices[list(map(str,ids)).index(token)])
             if 0<=p<=1:quote,quote_type=p,'Gamma snapshot (time unavailable)'
         except Exception:pass
-    log.info('Polymarket chart result: %d points; source=%s; quote=%s',len(rows),source,quote_type or 'unavailable')
-    return {'rows':rows,'kind':'observations','label':'Polymarket','history_source':source,
-            'quote':quote,'quote_type':quote_type,'updated':int(time.time()),'live':quote_type=='midpoint',
-            'notice':None if len(rows)>=2 else 'Not enough historical observations at this interval. Try another interval. Current quote is shown separately if available.'}
+    log.info('Polymarket chart result: %d %s; source=%s; quote=%s',len(rows),kind,source,quote_type or 'unavailable')
+    return {'rows':rows,'kind':kind,'label':'Polymarket','history_source':source,
+            'quote':quote,'quote_type':quote_type,'updated':now,'trade_time':trade_time,
+            'live':quote_type=='midpoint','quote_available':quote is not None,
+            'notice':None if len(rows)>=2 else 'Limited history at this interval; try another timeframe.'}
 
 @app.get('/api/ibkr')
 def ibkr(conid:int,period:str='1m',bar:str='1h'):
@@ -357,7 +404,7 @@ def run(req:Run):
     try:
         if os.getenv('MARKETLAB_PUBLIC') == '1' and (req.simulate or len(req.rows)>5000):
             raise ValueError('Public mode supports indicator calculations on up to 5000 rows, not strategy execution')
-        d=frame(req.rows,allow_zero=req.kind=='observations' and not req.simulate); env=indicators(d,[{'name':i.name,'expr':i.expr} for i in req.specs]); out={'indicators':{k:clean(v) for k,v in env.items()}}
+        d=frame(req.rows,allow_zero=req.kind in ('observations','poly_ohlc') and not req.simulate); env=indicators(d,[{'name':i.name,'expr':i.expr} for i in req.specs]); out={'indicators':{k:clean(v) for k,v in env.items()}}
         if req.simulate:
             if req.kind!='ohlcv':raise ValueError('Sampled price history cannot support this OHLC execution simulator')
             out.update(backtest(d,env,req.entry,req.exit,req.capital,req.fee_bps,req.slip_bps,req.annual_bars))

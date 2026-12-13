@@ -98,3 +98,11 @@ def test_polymarket_v2_parse():
     assert parse_poly_points(p,200)=={100:0,101:0.4}
     p={'data':[{'token_id':'1','timestamp':100,'price':0.6},{'token_id':'2','timestamp':101,'price':0.8}]}
     assert parse_poly_points(p,200,'1')=={100:0.6}
+
+def test_polymarket_trade_candles():
+    from app import parse_poly_trades,trade_candles
+    payload={'data':[{'token_id':'1','timestamp':122,'price':.5},{'token_id':'1','timestamp':121,'price':.8},{'token_id':'1','timestamp':121,'price':.2},{'token_id':'2','timestamp':121,'price':.99}]}
+    trades=parse_poly_trades(payload,200,'1')
+    bars=trade_candles(trades,'minute',1)
+    assert len(bars)==1 and bars[0]['trade_count']==3
+    assert (bars[0]['open'],bars[0]['high'],bars[0]['low'],bars[0]['close'])==(.2,.8,.2,.5)
