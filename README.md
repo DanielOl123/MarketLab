@@ -123,3 +123,6 @@ First visit to an unused source selects its highest comparable 24-hour turnover 
 
 ## v0.8.6
 Empty/focused market search opens ranked 24h volume lists, including price and turnover. Kraken prices in search and the chart headline are USDC equivalents based on actual spot conversion rates; historical candles and formula inputs retain the selected pair's original quote currency (explicitly labeled), avoiding retroactive conversion at today's rate. Native USDC pairs use their actual quote directly. No assumed peg or fabricated rates; missing conversion shows a dash. Polymarket popular search ranks contracts, shows both outcomes with shared contract turnover. Chart type order: Candles, Heikin Ashi, Line, Area. Per-source remembered choices remain unchanged.
+
+## v0.8.7
+Kraken and IBKR numeric displays use a narrow no-break space (U+202F) for thousands and a decimal comma. Prices use two fractional digits at or above one unit and adapt precision for sub-unit assets (up to 14 fractional digits). Search prices, chart headline, axis and cursor labels, turnover and indicator readouts use consistent locale formatting. Polymarket retains existing English-style percentage/number formatting. Raw data and calculations are unchanged.
