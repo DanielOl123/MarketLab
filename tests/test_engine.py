@@ -87,3 +87,7 @@ def test_custom_timeframe():
     assert timeframe('365D')==('minute',525600,1440)
     assert timeframe('45')==('minute',45,15)
     assert timeframe('1W')==('week',1,10080)
+
+def test_observations_can_include_zero():
+    from engine import frame
+    assert frame(data([0,1]),allow_zero=True).close.iloc[0]==0

@@ -86,3 +86,6 @@ External providers require network access; live responses, IBKR credentials, clo
 - https://docs.kraken.com/api/docs/rest-api/get-ohlc-data/
 - https://docs.polymarket.com/
 - https://www.interactivebrokers.com/campus/ibkr-api-page/webapi-doc/
+
+## v0.6 workspace
+Grouped timeframe buttons; keyboard-aware result list; up to four independent chart windows, optional floating layout with drag/resize. Polymarket history retries with explicit time bounds, falls back to actual trades for the matching outcome, and shows quotes separately when history is sparse. No synthetic price history. Public read-only restrictions remain. External APIs may be unavailable or rate-limited.

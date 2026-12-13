@@ -5,13 +5,13 @@ import pandas as pd
 
 FIELDS=['open','high','low','close','volume']
 
-def frame(rows):
+def frame(rows,allow_zero=False):
     if not 2 <= len(rows) <= 50000: raise ValueError('Need 2–50,000 rows')
     d=pd.DataFrame(rows)
     t=pd.to_numeric(d['time'],errors='raise'); d['time']=t.astype('int64')
     if not np.isfinite(t).all() or not (t==d.time).all() or (t<0).any(): raise ValueError('Invalid Unix seconds')
     for k in FIELDS: d[k]=pd.to_numeric(d[k],errors='raise').astype(float)
-    if not np.isfinite(d[FIELDS]).all().all() or (d[['open','high','low','close']]<=0).any().any() or (d.volume<0).any(): raise ValueError('Invalid OHLCV values (prices must be positive)')
+    if not np.isfinite(d[FIELDS]).all().all() or (d[['open','high','low','close']]<(0 if allow_zero else np.nextafter(0,1))).any().any() or (d.volume<0).any(): raise ValueError('Invalid OHLCV values (prices must be positive)')
     if (d.high<d[['open','close','low']].max(axis=1)).any() or (d.low>d[['open','close','high']].min(axis=1)).any(): raise ValueError('Invalid candle range')
     if not d.time.is_monotonic_increasing or d.time.duplicated().any(): raise ValueError('Times must be strictly increasing')
     return d
