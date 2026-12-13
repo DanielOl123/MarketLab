@@ -129,3 +129,6 @@ Kraken and IBKR numeric displays use a narrow no-break space (U+202F) for thousa
 
 ## v0.8.8
 Kraken popular list and initial default rank only actual spot pairs quoted directly in USDC, by descending actual 24-hour USDC turnover. Search prioritizes native USDC pairs and sorts them by turnover, while retaining other matching quote currencies for explicit selection. Previously remembered instruments are not overwritten. Polymarket and IBKR behavior unchanged.
+
+## v0.8.9
+Minimal branding: MarketLab plus version in the header, no footer. A native SVG favicon and generated PNG launcher icons (192/512) with web manifest support adding MarketLab to the home screen and standalone launch. No service worker or offline data cache; live market data still requires a network connection. Browser installation UX depends on browser/platform. Icons generated during Docker build with Python standard library only.

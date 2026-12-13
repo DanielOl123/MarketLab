@@ -64,3 +64,16 @@ rank_pairs=pairs+[{'id':'SOLUSDC','ticker_key':'SOLUSDC','base_unit':'SOL','quot
 rank_ticks={**ticks,'ETHUSDC':{'c':['3000'],'v':['0','4'],'p':['0','3000']},'SOLUSDC':{'c':['200'],'v':['0','100'],'p':['0','200']}}
 assert [p['id'] for p in rank_native_usdc(rank_pairs,rank_ticks,rates)]==['SOLUSDC','ETHUSDC']
 print('NATIVE USDC RANKING CHECK: passed')
+
+import json,struct
+from pathlib import Path
+from app import app
+static=Path(__file__).resolve().parents[1]/'static'
+html=(static/'index.html').read_text()
+assert '<small>v'+app.version+'</small>' in html and '<footer>' not in html and 'Research workspace' not in html
+manifest=json.loads((static/'manifest.webmanifest').read_text())
+assert manifest['name']=='MarketLab' and manifest['display']=='standalone'
+for n in (192,512):
+    p=(static/'icons'/f'icon-{n}.png').read_bytes()
+    assert p[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',p[16:24])==(n,n)
+print('APP HEADER AND LAUNCHER ICON CHECK: passed')
