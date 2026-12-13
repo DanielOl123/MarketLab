@@ -9,7 +9,3 @@ services:
     envVars:
       - key: MARKETLAB_PUBLIC
         value: "1"
-      - key: MARKETLAB_USERNAME
-        sync: false
-      - key: MARKETLAB_PASSWORD
-        sync: false

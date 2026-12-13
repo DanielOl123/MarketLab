@@ -80,3 +80,10 @@ def test_public_mode(monkeypatch):
     assert c.get('/api/ibkr/search?q=AAPL').status_code==503
     assert c.get('/api/demo').status_code==503
     assert c.post('/api/run',json={'rows':data([1,2,3])}).status_code==400
+
+def test_custom_timeframe():
+    from app import timeframe,bucket
+    assert timeframe('2M')==('month',2,1440)
+    assert timeframe('365D')==('minute',525600,1440)
+    assert timeframe('45')==('minute',45,15)
+    assert timeframe('1W')==('week',1,10080)

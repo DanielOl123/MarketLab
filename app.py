@@ -66,9 +66,6 @@ async def protect(request: Request, call_next):
                 _login_failures.clear()
         if not valid:
             return JSONResponse({'detail': 'Authentication required'}, status_code=401, headers=challenge)
-    if public and request.url.path == '/api/run' and request.method == 'POST':
-        # The restricted formula evaluator is used only for indicators in public mode.
-        pass
     if request.url.path.startswith('/api/'):
         now = time.monotonic()
         with _attempts_lock:
@@ -88,7 +85,7 @@ async def protect(request: Request, call_next):
             length = -1
         if length < 0:
             return JSONResponse({'detail': 'Content-Length required'}, status_code=411)
-        if length > _MAX_BODY:
+        if length > (2 * 1024 * 1024 if public else _MAX_BODY):
             return JSONResponse({'detail': 'Request exceeds 8 MiB'}, status_code=413)
     response = await call_next(request)
     response.headers['Cache-Control'] = 'no-store'
@@ -150,14 +147,18 @@ def ibkr_search(q: str = Query(min_length=1,max_length=100)):
 
 NATIVE_INTERVALS=(1,5,15,30,60,240,1440,10080)
 def timeframe(value):
-    if value in ('1M','3M','6M','12M'): return ('month',int(value[:-1]),1440)
+    if value.endswith('M') and value[:-1].isdigit():
+        n=int(value[:-1])
+        if 1<=n<=12: return ('month',n,1440)
     if value.endswith('W') and value[:-1].isdigit():
         n=int(value[:-1])
         if 1<=n<=52: return ('week',n,10080 if n==1 else 1440)
-    if value.endswith('D') and value[:-1].isdigit(): value=str(int(value[:-1])*1440)
+    if value.endswith('D') and value[:-1].isdigit():
+        n=int(value[:-1])
+        if 1<=n<=365: return ('minute',n*1440,1440)
     if value.isdigit():
         n=int(value)
-        if 1<=n<=52560: return ('minute',n,max(i for i in NATIVE_INTERVALS if n%i==0))
+        if 1<=n<=1440: return ('minute',n,max(i for i in NATIVE_INTERVALS if n%i==0))
     raise ValueError('Unsupported timeframe')
 
 def bucket(t, unit, n):
@@ -189,12 +190,12 @@ def kraken_raw(pair,base,slot):
     return [row(x[0],x[1],x[2],x[3],x[4],x[6]) for x in data]
 
 @app.get('/api/kraken')
-def kraken(pair:str=Query(default='XBTUSD',min_length=1,max_length=30),interval:str='60'):
+def kraken(pair:str=Query(default='XBTUSD',min_length=1,max_length=30),interval:str=Query(default='60',max_length=8)):
     try:
         unit,n,base=timeframe(interval)
         if not pair.replace('/','').replace('-','').isalnum(): raise ValueError('Invalid symbol')
         data=kraken_raw(pair.upper(),base,int(time.time()//5))
-        rows=data if unit=='minute' and n==base else aggregate(data,unit,n,base)
+        rows=data if (unit=='minute' and n==base) or (unit=='week' and n==1) else aggregate(data,unit,n,base)
         if len(rows)<2: raise ValueError('Insufficient history for this interval')
         frame(rows)
         return {'rows':rows,'kind':'ohlcv','label':f'Kraken {pair}','live':True,'updated':int(time.time()),'base_interval':base,'partial_last':True}
@@ -217,7 +218,7 @@ def poly_search(q:str=Query(min_length=2,max_length=100)):
 
 @lru_cache(maxsize=24)
 def poly_history(token,fidelity,slot):
-    period='1w' if fidelity<=5 else '1m' if fidelity<=60 else 'max'
+    period='1d' if fidelity==1 else '1w' if fidelity<=15 else '1m' if fidelity<=60 else 'max'
     j=get('https://clob.polymarket.com/prices-history',{'market':token,'interval':period,'fidelity':fidelity})
     return {int(x['t']):float(x['p']) for x in j['history'] if 0<float(x['p'])<=1}
 
@@ -228,7 +229,7 @@ def poly_quote(token,slot):
     return p if 0<p<=1 else None
 
 @app.get('/api/polymarket')
-def poly(token:str=Query(min_length=1,max_length=100),fidelity:str='60'):
+def poly(token:str=Query(min_length=1,max_length=100),fidelity:str=Query(default='60',max_length=8)):
     if not token.isdigit():raise HTTPException(400,'Invalid outcome token')
     try:
         unit,n,base=timeframe(fidelity)
