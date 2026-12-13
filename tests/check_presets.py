@@ -58,3 +58,9 @@ assert abs(kraken_result(pairs[1],ticks,rates)['price']-100000)<1e-8
 assert kraken_result(pairs[2],ticks,rates)['price']==3000
 assert kraken_result(pairs[1],ticks,{'USDC':1})['price'] is None
 print('USDC MARKET RANKING CHECK: passed')
+
+from app import rank_native_usdc
+rank_pairs=pairs+[{'id':'SOLUSDC','ticker_key':'SOLUSDC','base_unit':'SOL','quote_unit':'USDC'}]
+rank_ticks={**ticks,'ETHUSDC':{'c':['3000'],'v':['0','4'],'p':['0','3000']},'SOLUSDC':{'c':['200'],'v':['0','100'],'p':['0','200']}}
+assert [p['id'] for p in rank_native_usdc(rank_pairs,rank_ticks,rates)]==['SOLUSDC','ETHUSDC']
+print('NATIVE USDC RANKING CHECK: passed')

@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.8.7')
+app=FastAPI(title='MarketLab',version='0.8.8')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -129,12 +129,12 @@ def kraken_search(q: str = Query(min_length=1,max_length=100)):
         term=normalize(q)
         if not term:return []
         matches=[p for p in pairs if term in normalize(p['label']) or term in normalize(p['id'])]
-        matches=sorted(matches,key=lambda p:(normalize(p['label'])!=term,not normalize(p['label']).startswith(term),p['quote_unit']!='USDC',p['label']))[:30]
+        matches=sorted(matches,key=lambda p:(p['quote_unit']!='USDC',normalize(p['label'])!=term,not normalize(p['label']).startswith(term),p['label']))[:80]
         try:
             prices,rates=kraken_price_context(int(time.time()//5))
         except Exception:
             prices,rates={},{}
-        return [kraken_result(p,prices,rates) for p in matches]
+        return sorted([kraken_result(p,prices,rates) for p in matches],key=lambda p:(p['quote_unit']!='USDC',normalize(p['label'])!=term,-(p['volume24h'] or 0),p['label']))[:30]
     except Exception:
         raise HTTPException(502,'Kraken market search is temporarily unavailable')
 
@@ -223,20 +223,23 @@ def kraken_result(p,tickers,rates):
             'price_type':'Last trade (USDC equivalent)' if p['quote_unit']!='USDC' else 'Last trade',
             'volume24h':turnover,'volume_unit':'USDC'}
 
+def rank_native_usdc(pairs,tickers,rates):
+    ranked=[kraken_result(p,tickers,rates) for p in pairs if p['quote_unit']=='USDC']
+    ranked=[p for p in ranked if p['volume24h'] is not None and p['volume24h']>0]
+    return sorted(ranked,key=lambda p:p['volume24h'],reverse=True)
+
 @lru_cache(maxsize=4)
 def kraken_ranked(slot):
     pairs=kraken_pairs(int(time.time()//300))
     tickers,rates=kraken_price_context(slot)
-    ranked=[kraken_result(p,tickers,rates) for p in pairs]
-    ranked=[p for p in ranked if p['volume24h'] is not None and p['volume24h']>0]
-    return sorted(ranked,key=lambda p:p['volume24h'],reverse=True)[:30]
+    return rank_native_usdc(pairs,tickers,rates)[:30]
 
 @app.get('/api/kraken/popular')
 def popular_kraken():
     try:return kraken_ranked(int(time.time()//5))[:20]
     except Exception as exc:
         log.warning('Kraken popular markets: %s',safe_upstream_error(exc))
-        raise HTTPException(502,'Unable to rank Kraken markets by 24h turnover')
+        raise HTTPException(502,'Unable to rank Kraken USDC markets by 24h turnover')
 
 @app.get('/api/kraken/top')
 def top_kraken():

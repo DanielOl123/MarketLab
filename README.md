@@ -126,3 +126,6 @@ Empty/focused market search opens ranked 24h volume lists, including price and t
 
 ## v0.8.7
 Kraken and IBKR numeric displays use a narrow no-break space (U+202F) for thousands and a decimal comma. Prices use two fractional digits at or above one unit and adapt precision for sub-unit assets (up to 14 fractional digits). Search prices, chart headline, axis and cursor labels, turnover and indicator readouts use consistent locale formatting. Polymarket retains existing English-style percentage/number formatting. Raw data and calculations are unchanged.
+
+## v0.8.8
+Kraken popular list and initial default rank only actual spot pairs quoted directly in USDC, by descending actual 24-hour USDC turnover. Search prioritizes native USDC pairs and sorts them by turnover, while retaining other matching quote currencies for explicit selection. Previously remembered instruments are not overwritten. Polymarket and IBKR behavior unchanged.
