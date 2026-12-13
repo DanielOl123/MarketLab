@@ -98,3 +98,5 @@ Polymarket candles aggregate recent actual executions from the v2 trade feed (up
 
 ## v0.7
 Automatically selects highest reported 24-hour volume contract on Polymarket (Yes where available) and highest comparable USD-equivalent 24h spot turnover on Kraken when switching sources. Polymarket cursor history progressively loads up to 50 pages / 25,000 retained trades, with up to 5,000 displayed bars. Cache is in memory and evicts old markets, with no paid persistence. Kraken spot REST history is still limited to 720 native bars; IBKR remains disconnected. User-selected market is restored on reload.
+
+Polymarket charts use actual timestamps for horizontal spacing, show blank intervals without trades, and retain neutral doji marks when open=close. Latest quote is marked on price axis. OHLC remains based on executed trades; the midpoint is not inserted into a candle.
