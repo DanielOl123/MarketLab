@@ -564,17 +564,26 @@ def indicator_scan(req:IndicatorScan):
         unit,n,_=timeframe(req.interval)
         seconds=n*60 if unit=='minute' else n*604800 if unit=='week' else n*2629746
         d=frame(req.rows,allow_zero=req.kind!='ohlcv')
-        available=[];values={}
-        for g in req.groups:
-            if not g.specs:continue
-            try:
-                specs=[{'name':i.name,'expr':i.expr} for i in g.specs]
-                result=indicator_available(d,specs,req.kind,seconds)
-                if result is None:continue
-                available.append(g.key)
-                if g.active:values.update({k:clean(v) for k,v in result.items()})
-            except (ValueError,TypeError,SyntaxError,KeyError,OverflowError,ZeroDivisionError,AttributeError,IndexError):
-                continue
+        available=[];values={};context={};pending=list(req.groups)
+        # Resolve references to other active, available indicators as well as local formula outputs.
+        for _ in range(4):
+            deferred=[];progress=False
+            for g in pending:
+                if not g.specs:continue
+                try:
+                    specs=[{'name':i.name,'expr':i.expr} for i in g.specs]
+                    result=indicator_available(d,specs,req.kind,seconds,context)
+                    if result is None:continue
+                    available.append(g.key);progress=True
+                    if g.active:
+                        context.update(result)
+                        values.update({k:clean(v) for k,v in result.items()})
+                except ValueError as exc:
+                    if 'Unsupported expression' in str(exc):deferred.append(g)
+                except (TypeError,SyntaxError,KeyError,OverflowError,ZeroDivisionError,AttributeError,IndexError):
+                    continue
+            if not deferred or not progress:break
+            pending=deferred
         return {'available':available,'indicators':values}
     except (ValueError,TypeError,KeyError,OverflowError) as exc:raise HTTPException(400,str(exc))
 

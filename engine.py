@@ -65,12 +65,12 @@ def evaluate(expr,d,extra=None):
         raise ValueError('Unsupported expression; use documented functions')
     return series(run(root.body)).replace([np.inf,-np.inf],np.nan)
 
-def indicators(d, specs):
+def indicators(d, specs, extra=None):
     env={}
     for item in specs:
         name=item['name'];
         if not name.isidentifier() or name in FIELDS or name in env or name.startswith('_'): raise ValueError('Invalid/duplicate indicator name')
-        env[name]=evaluate(item['expr'],d,env)
+        env[name]=evaluate(item['expr'],d,{**(extra or {}),**env})
     return env
 
 def clean(x):return [None if pd.isna(v) or not math.isfinite(float(v)) else float(v) for v in x]
@@ -90,7 +90,7 @@ def backtest(d,env,entry,exit,capital,fee_bps,slip_bps,annual_bars=0):
     return {'equity':clean(eq),'trades':trades,'metrics':{'net_profit':float(eq[-1]-capital),'return_pct':float((eq[-1]/capital-1)*100),'max_drawdown_pct':float(dd.max()*100),'closed_trades':len(pnl),'win_rate_pct':100*len(wins)/len(pnl) if pnl else None,'profit_factor':sum(wins)/-sum(losses) if losses else None,'sharpe':float(rets.mean()/sd*math.sqrt(annual_bars)) if annual_bars and sd>0 else None,'open_position':qty>0}}
 
 
-def indicator_available(d, specs, kind, bar_seconds=60):
+def indicator_available(d, specs, kind, bar_seconds=60, extra=None):
     """Return calculated series only when every required output is finite now."""
     if not specs:return {}
     identifiers=set()
@@ -103,6 +103,6 @@ def indicator_available(d, specs, kind, bar_seconds=60):
         if kind!='ohlcv' or not (d.volume>0).any():return None
     if kind=='observations' and identifiers & range_deps:return None
     if 'vwap' in identifiers and bar_seconds>=86400:return None
-    result=indicators(d,specs)
+    result=indicators(d,specs,extra)
     if not all(len(v)>=2 and pd.notna(v.iloc[-1]) and math.isfinite(float(v.iloc[-1])) and int(v.notna().sum())>=2 for v in result.values()):return None
     return result

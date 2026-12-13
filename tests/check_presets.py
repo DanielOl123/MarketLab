@@ -24,3 +24,6 @@ assert indicator_available(d,[{'name':'v','expr':'vwap()'}],'ohlcv',86400) is No
 assert indicator_available(d,[{'name':'v','expr':'obv()'}],'ohlcv') is not None
 assert indicator_available(d,[{'name':'v','expr':'close / 0'}],'ohlcv') is None
 print('INDICATOR AVAILABILITY CHECK: passed')
+
+base=indicator_available(d,[{'name':'base','expr':'sma(close, 20)'}],'ohlcv')
+assert indicator_available(d,[{'name':'derived','expr':'base * 2'}],'ohlcv',60,base) is not None
