@@ -1,3 +1,72 @@
-# MarketLab
+# MarketLab v0.3 — research MVP
 
-Private-use research terminal for Kraken, Polymarket and Interactive Brokers. Initial MVP v0.3. Source files are being initialized. No live order routing; do not deploy publicly without authentication and rate limiting.
+Personal multi-market research terminal. Read-only market data and simulated trading; no live orders or brokerage credentials stored. This is a prototype, not a production-ready cloud service.
+
+## Quick start
+
+Python 3.11+ (3.12 recommended):
+
+```sh
+python -m venv .venv
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+# Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+python -m uvicorn app:app --host 127.0.0.1 --port 8000
+```
+
+Open http://127.0.0.1:8000. The demo loads automatically. The Dockerfile is included; `docker build -t marketlab .` and `docker run --rm -p 127.0.0.1:8000:8000 marketlab` expose it locally only.
+
+**Do not publish this development service to the open internet without authentication, request-size and rate limiting.** For private access from any network, deploy behind authenticated HTTPS (e.g. private VPN or access proxy) and set resource limits.
+
+## Implemented
+
+- Kraken public REST closed OHLC bars (up to 719 completed bars per request). Reload manually for updated history; no streaming.
+- Polymarket Gamma search by text and CLOB sampled price history, shown as a line. No fabricated OHLC or volume; internally observations are represented as equal OHLC with placeholder zero volume, so volume/range indicators are not meaningful. Zero-price observations omitted because current engine requires positive prices. No execution backtesting for this source until genuine trade/quote history and binary settlement are implemented.
+- IBKR historical adapter to an authenticated Client Portal gateway; not tested with an account. Set IBKR_GATEWAY_URL to the server-side trusted base including /v1/api (e.g. https://localhost:5000/v1/api if running the gateway locally). If required, set IBKR_CA_BUNDLE to a trusted CA file. Authentication/session renewal and subscriptions are your responsibility. No bypass of TLS verification. The final bar is dropped conservatively. CSV import works independently of the gateway.
+- Responsive Canvas candlestick/line charts, custom indicator overlays or separate panes, watchlists stored locally, replay cursor, UTC date jump, 1x/5x/10x playback.
+- Strategy expressions, custom indicator formulas and 10 presets, next-open long/flat backtest, transaction cost assumptions, equity curve, trade list and CSV export, strategy JSON import/export.
+- Supports 20 indicator definitions and 50,000 rows per request as deliberate MVP resource guardrails. No paid feature tiers.
+
+## Example strategy
+
+Entry: crossup(ema(close, 12), ema(close, 26))
+
+Exit: crossdown(ema(close, 12), ema(close, 26))
+
+Custom indicator: name momentum, expression roc(close, 10). Reference it in entry as momentum > 2. Combine expressions with parentheses and & or |. lag(x,n) accepts positive integer periods only. Formula language is a restricted AST, not full Python, Pine Script or TA-Lib. RSI/ATR recursive smoothing may differ from other platforms. Only earlier defined custom indicators can be referenced.
+
+Backtest uses revealed bars only. Signals at close, fill at next bar open; one all-in fractional long position; no leverage/shorts, liquidity model, bid/ask history, partial fills, dividends, split adjustments or funding. Remaining positions marked at last close. Profit factor is null if no losses; win rate uses closed trades only. Sharpe is a simple zero-risk-free-rate annualized per-bar return estimate and is disabled by default; enter bars/year only for a suitable regularly spaced series. Simulation is not guaranteed returns.
+
+## CSV format
+
+```csv
+time,open,high,low,close,volume
+1704067200,100,103,99,102,1000
+1704070800,102,105,101,104,1200
+```
+
+Use UTC Unix seconds or ISO 8601 timestamps with explicit timezone. All prices must be positive, volume nonnegative. No missing or duplicate timestamps. Import adjusted stock data where appropriate.
+
+## Tests
+
+```sh
+pip install pytest httpx
+python -m pytest -q
+node --check static/app.js
+```
+
+External providers require network access; live responses, IBKR credentials, cloud access and sustained loads are not covered by automated tests. Do not enter trading secrets in the browser or commit them to GitHub.
+
+## Next steps
+
+1. Provider integration tests, persistent historical store, WebSockets, pagination/rate limiting, corporate actions and instrument metadata.
+2. Full chart interaction, drawing tools, more indicators, proper Polymarket order/trade data and binary payoff simulator; manual paper trades.
+3. Multi-asset/multi-timeframe strategies, position sizing, stop/limit simulation, optimization and walk-forward/out-of-sample validation.
+4. Authentication, cloud synchronization, persistent jobs, sandboxed full Python strategy runner, audit logs, HTTPS deployment.
+5. Revisit NautilusTrader, TA-Lib and Lightweight Charts integration after validating provider data and architecture. They are not included in this MVP.
+
+## API docs
+
+- https://docs.kraken.com/api/docs/rest-api/get-ohlc-data/
+- https://docs.polymarket.com/
+- https://www.interactivebrokers.com/campus/ibkr-api-page/webapi-doc/

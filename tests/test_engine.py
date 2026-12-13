@@ -1,0 +1,36 @@
+import pytest
+from engine import frame,evaluate,backtest,indicators
+from fastapi.testclient import TestClient
+from app import app
+
+
+def data(prices):
+    return [dict(time=1700000000+i*60,open=p,high=p,low=p,close=p,volume=1) for i,p in enumerate(prices)]
+
+def test_next_open_and_costs():
+    d=frame(data([10,20,30,40])); r=backtest(d,{},'close > 10','close > 25',1000,0,0)
+    assert [t['price'] for t in r['trades']]==[30,40]
+    assert r['metrics']['net_profit']==pytest.approx(1000/3)
+    fee=backtest(d,{},'close > 10','close > 25',1000,10,5)
+    assert fee['metrics']['net_profit']<r['metrics']['net_profit']
+
+def test_causality_and_reject_code():
+    d=frame(data([1,2,3,4,5])); prefix=d.iloc[:3]
+    assert evaluate('ema(close, 2)',d).iloc[2]==evaluate('ema(close, 2)',prefix).iloc[2]
+    for expr in ['lag(close,-1)','__import__("os")','close.iloc[-1]']:
+        with pytest.raises(ValueError):evaluate(expr,d)
+
+def test_no_fill_last_signal():
+    d=frame(data([1,2,3]));r=backtest(d,{},'close > 2','close < 1',100,0,0)
+    assert r['trades']==[]
+    assert r['metrics']['net_profit']==0
+
+def test_api():
+    c=TestClient(app);r=c.get('/api/demo');assert r.status_code==200
+    rows=r.json()['rows']; r=c.post('/api/run',json={'rows':rows,'specs':[{'name':'m','expr':'sma(close, 5)'}]});assert r.status_code==200; assert len(r.json()['equity'])==500
+    assert c.post('/api/run',json={'rows':rows,'kind':'observations'}).status_code==400
+    assert c.get('/').status_code==200
+
+def test_bad_data():
+    d=data([1,2]);d[1]['time']=d[0]['time'];
+    with pytest.raises(ValueError):frame(d)
