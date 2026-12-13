@@ -26,6 +26,10 @@ Open http://127.0.0.1:8000. The demo loads automatically. The Dockerfile is incl
 
 **Do not publish this development service to the open internet without authentication, request-size and rate limiting.** For private access from any network, deploy behind authenticated HTTPS (e.g. private VPN or access proxy) and set resource limits.
 
+## Public chart workspace (v0.5)
+
+MARKETLAB_PUBLIC=1 disables login explicitly; only public Kraken and Polymarket data are exposed. IBKR and the demo endpoint are blocked in this mode, as are strategy simulations. Do not configure broker credentials on a public service. The old authenticated mode is still available by removing this flag. Live charts poll while the page is visible (Kraken 5s, Polymarket 10s; historical Polymarket observations cached for 30s and midpoint separately displayed). Native and aggregated time bars use UTC; provider history length is limited. The current Kraken candle is incomplete until its close. No fabricated Polymarket OHLC/volume. Indicator formulas are restricted expressions, not arbitrary Python or Pine. Settings and layout are browser-local.
+
 ## Simplified chart workspace (v0.4)
 
 The main UI exposes Kraken, Polymarket and IBKR only. Search by symbol or market question, click a result, and select a timeframe. Kraken defaults to BTC/USD; IBKR requires an authenticated gateway and permissions. Historical price observations from Polymarket are shown as a line in percent, not candles. Drag the chart to pan, drag the bottom/right axis to scale time/price independently, use wheel/pinch for time zoom or the on-screen X/Y controls. Drag panel handles to reorder the responsive grid; arrow buttons are an accessible alternative. Layout, watchlist and indicator selections are browser-local. The backtest engine and API remain in the repository; the old demo, CSV, replay and strategy panels are not shown in the simplified UI.

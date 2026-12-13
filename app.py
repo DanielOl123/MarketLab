@@ -1,12 +1,14 @@
 import os, math, random, time
 from pathlib import Path
+from datetime import datetime, timezone
+from functools import lru_cache
 import requests
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.3.0')
+app=FastAPI(title='MarketLab',version='0.5.0')
 
 import base64, binascii, secrets, threading
 from collections import deque
@@ -28,8 +30,11 @@ def health():
 async def protect(request: Request, call_next):
     if request.url.path == '/health' and request.method == 'GET':
         return await call_next(request)
-    required = os.getenv('MARKETLAB_REQUIRE_AUTH') == '1' or bool(os.getenv('RENDER'))
-    password = os.getenv('MARKETLAB_PASSWORD', '')
+    public = os.getenv('MARKETLAB_PUBLIC') == '1'
+    if public and (request.url.path.startswith('/api/ibkr') or request.url.path == '/api/demo'):
+        return JSONResponse({'detail': 'Unavailable in public read-only mode'}, status_code=503)
+    required = not public and (os.getenv('MARKETLAB_REQUIRE_AUTH') == '1' or bool(os.getenv('RENDER')))
+    password = '' if public else os.getenv('MARKETLAB_PASSWORD', '')
     username = os.getenv('MARKETLAB_USERNAME', 'marketlab')
     allow_pin = os.getenv('MARKETLAB_ALLOW_PIN') == '1'
     minimum = 4 if allow_pin else 16
@@ -61,6 +66,9 @@ async def protect(request: Request, call_next):
                 _login_failures.clear()
         if not valid:
             return JSONResponse({'detail': 'Authentication required'}, status_code=401, headers=challenge)
+    if public and request.url.path == '/api/run' and request.method == 'POST':
+        # The restricted formula evaluator is used only for indicators in public mode.
+        pass
     if request.url.path.startswith('/api/'):
         now = time.monotonic()
         with _attempts_lock:
@@ -140,16 +148,58 @@ def ibkr_search(q: str = Query(min_length=1,max_length=100)):
     except Exception:
         raise HTTPException(502,'IBKR search unavailable. Check gateway session and permissions.')
 
+NATIVE_INTERVALS=(1,5,15,30,60,240,1440,10080)
+def timeframe(value):
+    if value in ('1M','3M','6M','12M'): return ('month',int(value[:-1]),1440)
+    if value.endswith('W') and value[:-1].isdigit():
+        n=int(value[:-1])
+        if 1<=n<=52: return ('week',n,10080 if n==1 else 1440)
+    if value.endswith('D') and value[:-1].isdigit(): value=str(int(value[:-1])*1440)
+    if value.isdigit():
+        n=int(value)
+        if 1<=n<=52560: return ('minute',n,max(i for i in NATIVE_INTERVALS if n%i==0))
+    raise ValueError('Unsupported timeframe')
+
+def bucket(t, unit, n):
+    if unit=='minute': return t//(n*60)*(n*60)
+    if unit=='week':
+        offset=345600 # first Monday after Unix epoch
+        return (t-offset)//(n*604800)*(n*604800)+offset
+    d=datetime.fromtimestamp(t,timezone.utc)
+    m=d.year*12+d.month-1
+    m=m//n*n
+    return int(datetime(m//12,m%12+1,1,tzinfo=timezone.utc).timestamp())
+
+def aggregate(rows, unit, n, base):
+    out=[]
+    for r in rows:
+        t=bucket(r['time'],unit,n)
+        if out and out[-1]['time']==t:
+            z=out[-1]; z['high']=max(z['high'],r['high']); z['low']=min(z['low'],r['low']); z['close']=r['close']; z['volume']+=r['volume']
+        else: out.append(dict(r,time=t))
+    # Do not present an incompletely covered first bucket as a full historical candle.
+    if out and rows[0]['time']>out[0]['time']: out=out[1:]
+    return out
+
+@lru_cache(maxsize=64)
+def kraken_raw(pair,base,slot):
+    j=get('https://api.kraken.com/0/public/OHLC',{'pair':pair,'interval':base})
+    if j.get('error'): raise ValueError('Kraken market unavailable')
+    data=next(v for k,v in j['result'].items() if k!='last')
+    return [row(x[0],x[1],x[2],x[3],x[4],x[6]) for x in data]
+
 @app.get('/api/kraken')
-def kraken(pair:str='XBTUSD',interval:int=60):
-    if interval not in [1,5,15,30,60,240,1440,10080,21600] or len(pair)>30:raise HTTPException(400,'Invalid pair/interval')
+def kraken(pair:str=Query(default='XBTUSD',min_length=1,max_length=30),interval:str='60'):
     try:
-        j=get('https://api.kraken.com/0/public/OHLC',{'pair':pair,'interval':interval})
-        if j.get('error'):raise ValueError(str(j['error']))
-        data=next(v for k,v in j['result'].items() if k!='last')
-        rows=[row(x[0],x[1],x[2],x[3],x[4],x[6]) for x in data[:-1]] # last bar is not committed
-        frame(rows);return {'rows':rows,'kind':'ohlcv','label':f'Kraken {pair} · {interval}m · closed candles'}
-    except Exception as e:raise HTTPException(502,str(e))
+        unit,n,base=timeframe(interval)
+        if not pair.replace('/','').replace('-','').isalnum(): raise ValueError('Invalid symbol')
+        data=kraken_raw(pair.upper(),base,int(time.time()//5))
+        rows=data if unit=='minute' and n==base else aggregate(data,unit,n,base)
+        if len(rows)<2: raise ValueError('Insufficient history for this interval')
+        frame(rows)
+        return {'rows':rows,'kind':'ohlcv','label':f'Kraken {pair}','live':True,'updated':int(time.time()),'base_interval':base,'partial_last':True}
+    except ValueError as e:raise HTTPException(400,str(e))
+    except Exception:raise HTTPException(502,'Kraken data temporarily unavailable')
 
 @app.get('/api/polymarket/search')
 def poly_search(q:str=Query(min_length=2,max_length=100)):
@@ -165,14 +215,38 @@ def poly_search(q:str=Query(min_length=2,max_length=100)):
         return out[:100]
     except Exception as e:raise HTTPException(502,str(e))
 
+@lru_cache(maxsize=24)
+def poly_history(token,fidelity,slot):
+    period='1w' if fidelity<=5 else '1m' if fidelity<=60 else 'max'
+    j=get('https://clob.polymarket.com/prices-history',{'market':token,'interval':period,'fidelity':fidelity})
+    return {int(x['t']):float(x['p']) for x in j['history'] if 0<float(x['p'])<=1}
+
+@lru_cache(maxsize=64)
+def poly_quote(token,slot):
+    j=get('https://clob.polymarket.com/midpoint',{'token_id':token})
+    p=float(j['mid'])
+    return p if 0<p<=1 else None
+
 @app.get('/api/polymarket')
-def poly(token:str=Query(min_length=1,max_length=100),fidelity:int=60):
-    if not token.isdigit() or not 1<=fidelity<=1440:raise HTTPException(400,'Invalid token or fidelity')
+def poly(token:str=Query(min_length=1,max_length=100),fidelity:str='60'):
+    if not token.isdigit():raise HTTPException(400,'Invalid outcome token')
     try:
-        j=get('https://clob.polymarket.com/prices-history',{'market':token,'interval':'max','fidelity':fidelity})
-        points={int(x['t']):float(x['p']) for x in j['history']}; rows=[row(t,p,p,p,p,0) for t,p in sorted(points.items()) if 0<p<=1]
-        frame(rows);return {'rows':rows,'kind':'observations','label':'Polymarket · sampled prices (not OHLCV) · zero prices omitted'}
-    except Exception as e:raise HTTPException(502,str(e))
+        unit,n,base=timeframe(fidelity)
+        resolution=min(n,1440) if unit=='minute' else 1440
+        points=poly_history(token,resolution,int(time.time()//30)).copy()
+        grouped={}
+        for t,p in sorted(points.items()):
+            b=bucket(t,unit,n)
+            grouped[b]=row(t,p,p,p,p,0)
+        rows=list(grouped.values())[-5000:]
+        if len(rows)<2: raise ValueError('Not enough historical observations for this interval')
+        frame(rows)
+        quote=None
+        try: quote=poly_quote(token,int(time.time()//5))
+        except Exception: pass
+        return {'rows':rows,'kind':'observations','label':'Polymarket · sampled historical prices','quote':quote,'quote_type':'midpoint','updated':int(time.time()),'live':quote is not None}
+    except ValueError as e:raise HTTPException(400,str(e))
+    except Exception:raise HTTPException(502,'Polymarket history temporarily unavailable')
 
 @app.get('/api/ibkr')
 def ibkr(conid:int,period:str='1m',bar:str='1h'):
@@ -194,6 +268,8 @@ class Run(BaseModel):
 @app.post('/api/run')
 def run(req:Run):
     try:
+        if os.getenv('MARKETLAB_PUBLIC') == '1' and (req.simulate or len(req.rows)>5000):
+            raise ValueError('Public mode supports indicator calculations on up to 5000 rows, not strategy execution')
         d=frame(req.rows); env=indicators(d,[{'name':i.name,'expr':i.expr} for i in req.specs]); out={'indicators':{k:clean(v) for k,v in env.items()}}
         if req.simulate:
             if req.kind!='ohlcv':raise ValueError('Sampled price history cannot support this OHLC execution simulator')

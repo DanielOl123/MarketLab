@@ -63,3 +63,20 @@ def test_configured_pin_and_lockout(monkeypatch):
         assert c.get('/',auth=('example','0000')).status_code==429
     finally:
         _login_failures.clear()
+
+def test_timeframe_aggregation():
+    from app import timeframe,aggregate
+    rows=[dict(time=i*60,open=10+i,high=11+i,low=9+i,close=10.5+i,volume=2) for i in range(6)]
+    assert timeframe('3')==('minute',3,1)
+    result=aggregate(rows,'minute',3,1)
+    assert len(result)==2 and result[0]['close']==12.5 and result[0]['volume']==6
+    assert timeframe('3M')==('month',3,1440)
+
+def test_public_mode(monkeypatch):
+    monkeypatch.setenv('MARKETLAB_PUBLIC','1')
+    monkeypatch.setenv('MARKETLAB_PASSWORD','test-only-long-password')
+    c=TestClient(app)
+    assert c.get('/').status_code==200
+    assert c.get('/api/ibkr/search?q=AAPL').status_code==503
+    assert c.get('/api/demo').status_code==503
+    assert c.post('/api/run',json={'rows':data([1,2,3])}).status_code==400

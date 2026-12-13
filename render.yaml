@@ -7,7 +7,7 @@ services:
     branch: main
     healthCheckPath: /health
     envVars:
-      - key: MARKETLAB_REQUIRE_AUTH
+      - key: MARKETLAB_PUBLIC
         value: "1"
       - key: MARKETLAB_USERNAME
         sync: false
