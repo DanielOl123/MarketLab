@@ -103,3 +103,6 @@ Polymarket charts use actual timestamps for horizontal spacing, show blank inter
 
 ## v0.8
 TradingView Lightweight Charts 5.3.0 (Apache-2.0, attribution retained, package served from the Docker image) is the default renderer. Classic canvas remains available. Candles, Heikin Ashi (derived OHLC, not executed prices), Line and Area available; sampled history permits only Line/Area. Current price/history and all formula indicator values refresh together on the visible page, without intentional reset of zoom. Data status and indicator calculation status are shown separately. No fake trades or volume. Whitespace points preserve bounded gaps; very large gaps may be compressed. Existing custom indicators and floating workspace are retained.
+
+## v0.8.1
+Classic canvas only; removed TradingView dependency and renderer selector. Last is an optional, removable live price-line indicator (enabled once for existing workspaces). Added searchable grouped built-in indicators; volume-dependent presets unavailable for Polymarket until actual volume is supported. All existing chart types and formula editing remain. ADX uses exponential Wilder-style smoothing; VWAP resets at UTC day boundaries and uses typical candle prices, not tick executions.

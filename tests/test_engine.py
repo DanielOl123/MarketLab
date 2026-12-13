@@ -113,3 +113,14 @@ def test_archive_page_cursor():
     assert next_cursor({'pagination':{}}) is None
     data={'data':[{'sequence_id':2,'token_id':'1','timestamp':122,'price':.6},{'sequence_id':1,'token_id':'1','timestamp':121,'price':.4}]}
     assert [v[0] for v in trade_page(data,'1')]==['seq:1','seq:2']
+
+def test_added_indicator_functions():
+    d=frame(data(list(range(1,81))))
+    assert evaluate('wma(close, 3)',d).iloc[2]==pytest.approx(14/6)
+    assert evaluate('obv()',d).iloc[-1]==79
+    assert evaluate('mfi(14)',d).iloc[-1]==100
+    assert evaluate('adx(14)',d).iloc[-1]==pytest.approx(100)
+    assert evaluate('vwap()',d).iloc[-1]==pytest.approx(40.5)
+    assert evaluate('cci(20)',d).notna().sum()==61
+    for expr in ['wma(close, 0)','adx(2001)']:
+        with pytest.raises(ValueError):evaluate(expr,d)

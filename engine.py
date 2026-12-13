@@ -28,7 +28,31 @@ def evaluate(expr,d,extra=None):
     def rsi(x,n):
         n=period(n); delta=series(x).diff(); up=delta.clip(lower=0).ewm(alpha=1/n,adjust=False,min_periods=n).mean(); dn=(-delta.clip(upper=0)).ewm(alpha=1/n,adjust=False,min_periods=n).mean(); out=100-100/(1+up/dn); return out.mask((up==0)&(dn==0),50)
     def cross(a,b): a,b=series(a),series(b); return (a>b)&(a.shift(1)<=b.shift(1))
-    funcs={'sma':sma,'ema':ema,'rsi':rsi,'std':lambda x,n:series(x).rolling(period(n)).std(ddof=0),'highest':lambda x,n:series(x).rolling(period(n)).max(),'lowest':lambda x,n:series(x).rolling(period(n)).min(),'lag':lambda x,n:series(x).shift(period(n)),'crossup':cross,'crossdown':lambda a,b:cross(b,a),'abs':abs,'roc':lambda x,n:series(x).pct_change(period(n),fill_method=None)*100,'atr':lambda n:pd.concat([d.high-d.low,(d.high-d.close.shift()).abs(),(d.low-d.close.shift()).abs()],axis=1).max(axis=1).ewm(alpha=1/period(n),adjust=False,min_periods=period(n)).mean()}
+    def wma(x,n):
+        n=period(n); weights=np.arange(1,n+1,dtype=float)
+        return series(x).rolling(n).apply(lambda z:float(np.dot(z,weights)/weights.sum()),raw=True)
+    def cci(n):
+        n=period(n); tp=(d.high+d.low+d.close)/3; mean=tp.rolling(n).mean()
+        dev=tp.rolling(n).apply(lambda z:float(np.mean(np.abs(z-z.mean()))),raw=True)
+        return (tp-mean)/(0.015*dev)
+    def adx(n):
+        n=period(n); up=d.high.diff(); down=-d.low.diff()
+        plus=up.where((up>down)&(up>0),0.0); minus=down.where((down>up)&(down>0),0.0)
+        tr=pd.concat([d.high-d.low,(d.high-d.close.shift()).abs(),(d.low-d.close.shift()).abs()],axis=1).max(axis=1)
+        smooth=lambda x:x.ewm(alpha=1/n,adjust=False,min_periods=n).mean()
+        p=100*smooth(plus)/smooth(tr); m=100*smooth(minus)/smooth(tr)
+        dx=(100*(p-m).abs()/(p+m)).mask((p+m)==0,0)
+        return smooth(dx)
+    def obv():
+        return (np.sign(d.close.diff()).fillna(0)*d.volume).cumsum()
+    def mfi(n):
+        n=period(n); tp=(d.high+d.low+d.close)/3; money=tp*d.volume
+        pos=money.where(tp.diff()>0,0).rolling(n).sum(); neg=money.where(tp.diff()<0,0).rolling(n).sum()
+        return (100-100/(1+pos/neg)).mask((pos==0)&(neg==0),50)
+    def vwap():
+        tp=(d.high+d.low+d.close)/3; days=d.time//86400
+        return (tp*d.volume).groupby(days).cumsum()/d.volume.groupby(days).cumsum()
+    funcs={'wma':wma,'cci':cci,'adx':adx,'obv':obv,'mfi':mfi,'vwap':vwap,'sma':sma,'ema':ema,'rsi':rsi,'std':lambda x,n:series(x).rolling(period(n)).std(ddof=0),'highest':lambda x,n:series(x).rolling(period(n)).max(),'lowest':lambda x,n:series(x).rolling(period(n)).min(),'lag':lambda x,n:series(x).shift(period(n)),'crossup':cross,'crossdown':lambda a,b:cross(b,a),'abs':abs,'roc':lambda x,n:series(x).pct_change(period(n),fill_method=None)*100,'atr':lambda n:pd.concat([d.high-d.low,(d.high-d.close.shift()).abs(),(d.low-d.close.shift()).abs()],axis=1).max(axis=1).ewm(alpha=1/period(n),adjust=False,min_periods=period(n)).mean()}
     ops={ast.Add:operator.add,ast.Sub:operator.sub,ast.Mult:operator.mul,ast.Div:operator.truediv,ast.BitAnd:operator.and_,ast.BitOr:operator.or_,ast.Gt:operator.gt,ast.Lt:operator.lt,ast.GtE:operator.ge,ast.LtE:operator.le,ast.Eq:operator.eq,ast.NotEq:operator.ne}
     if sum(1 for _ in ast.walk(root))>100: raise ValueError('Expression too complex')
     def run(n):
