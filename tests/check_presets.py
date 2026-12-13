@@ -13,3 +13,14 @@ for name,specs in checks:
         assert len(v)==len(d) and v.notna().any(), (name,k)
 assert abs(evaluate('wma(close, 3)',d).iloc[2]-(rows[0]['close']+2*rows[1]['close']+3*rows[2]['close'])/6)<1e-8
 print(f'INDICATOR SMOKE CHECK: {len(checks)} formula presets passed')
+
+from engine import indicator_available
+sma=[{'name':'m','expr':'sma(close, 20)'}]
+assert indicator_available(d,sma,'ohlcv') is not None
+assert indicator_available(d.iloc[:10],sma,'ohlcv') is None
+assert indicator_available(d,[{'name':'a','expr':'atr(14)'}],'observations') is None
+assert indicator_available(d,[{'name':'v','expr':'obv()'}],'poly_ohlc') is None
+assert indicator_available(d,[{'name':'v','expr':'vwap()'}],'ohlcv',86400) is None
+assert indicator_available(d,[{'name':'v','expr':'obv()'}],'ohlcv') is not None
+assert indicator_available(d,[{'name':'v','expr':'close / 0'}],'ohlcv') is None
+print('INDICATOR AVAILABILITY CHECK: passed')

@@ -111,3 +111,6 @@ Docker build runs a deterministic smoke check of every formula-based preset befo
 
 ## v0.8.2
 No automatic volume-ranked market selection in the UI. First visit to any source is empty until a market is selected. Last explicitly selected instrument and timeframe are stored separately per source, per chart window and browser; reopening a source restores its own choice. The prior single saved selection is migrated where available. Volume-ranking endpoints remain available but are no longer called by the interface.
+
+## v0.8.3
+Indicator availability is computed for actual selected market data and timeframe. Formula groups must produce at least two finite values, including the latest. Volume-dependent formulas require real volume; sampled observations cannot supply OHLC-range formulas; VWAP is intraday only. Unavailable presets and active overlays/panes are hidden without deleting saved choices. Custom formula groups are validated independently (dependencies must be within the group). Availability is recomputed on data refresh. Maximum 64 scanned formula groups and 128 series per request for free-host resource protection.

@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.8.2')
+app=FastAPI(title='MarketLab',version='0.8.3')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -544,6 +544,40 @@ def run(req:Run):
             out.update(backtest(d,env,req.entry,req.exit,req.capital,req.fee_bps,req.slip_bps,req.annual_bars))
         return out
     except (ValueError,TypeError,SyntaxError,KeyError,OverflowError,ZeroDivisionError) as e:raise HTTPException(400,str(e))
+class IndicatorGroup(BaseModel):
+    key:str=Field(max_length=60)
+    specs:list[Indicator]=Field(max_length=8)
+    active:bool=False
+
+class IndicatorScan(BaseModel):
+    rows:list[dict]=Field(max_length=5000)
+    groups:list[IndicatorGroup]=Field(max_length=64)
+    kind:str='ohlcv'
+    interval:str=Field(default='60',max_length=8)
+
+@app.post('/api/indicator-scan')
+def indicator_scan(req:IndicatorScan):
+    from engine import indicator_available
+    try:
+        if req.kind not in ('ohlcv','poly_ohlc','observations'):raise ValueError('Unknown data kind')
+        if sum(len(g.specs) for g in req.groups)>128:raise ValueError('Too many formula series')
+        unit,n,_=timeframe(req.interval)
+        seconds=n*60 if unit=='minute' else n*604800 if unit=='week' else n*2629746
+        d=frame(req.rows,allow_zero=req.kind!='ohlcv')
+        available=[];values={}
+        for g in req.groups:
+            if not g.specs:continue
+            try:
+                specs=[{'name':i.name,'expr':i.expr} for i in g.specs]
+                result=indicator_available(d,specs,req.kind,seconds)
+                if result is None:continue
+                available.append(g.key)
+                if g.active:values.update({k:clean(v) for k,v in result.items()})
+            except (ValueError,TypeError,SyntaxError,KeyError,OverflowError,ZeroDivisionError,AttributeError,IndexError):
+                continue
+        return {'available':available,'indicators':values}
+    except (ValueError,TypeError,KeyError,OverflowError) as exc:raise HTTPException(400,str(exc))
+
 @app.on_event('startup')
 def public_feed_smoke_test():
     if os.getenv('MARKETLAB_PUBLIC')!='1':return

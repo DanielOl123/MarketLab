@@ -7,3 +7,5 @@
 .pane-readout{font-variant-numeric:tabular-nums;min-height:18px;margin:3px 0}.pane-size{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:12px;color:var(--muted)}.pane-size button{padding:3px 9px}.pane-resize{height:14px;cursor:ns-resize;touch-action:none;display:flex;align-items:center;justify-content:center}.pane-resize:after{content:'';height:3px;width:42px;border-radius:4px;background:var(--line)}.pane-resize:hover:after{background:var(--accent)}
 .chartwrap .empty{z-index:4}.chart-refresh{margin-top:8px;line-height:1.4;font-variant-numeric:tabular-nums}.chart-refresh.stale{color:#ffb36b}.chart-refresh.ok{color:var(--accent)}footer a{color:var(--muted)}.charttools select{max-width:100%}
 #indicatorSearch{width:100%;margin-bottom:8px;font-size:16px}
+
+#indicatorAvailability{margin-bottom:6px;min-height:16px}

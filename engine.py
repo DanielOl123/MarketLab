@@ -88,3 +88,21 @@ def backtest(d,env,entry,exit,capital,fee_bps,slip_bps,annual_bars=0):
         equity.append(cash+qty*r.close); pending='sell' if qty>0 and bool(ex.iloc[i]) else 'buy' if qty==0 and bool(en.iloc[i]) else None
     eq=np.asarray(equity); dd=1-eq/np.maximum.accumulate(np.r_[capital,eq])[1:]; pnl=[t['pnl'] for t in trades if t['side']=='sell']; wins=[p for p in pnl if p>0]; losses=[p for p in pnl if p<0]; rets=eq[1:]/eq[:-1]-1; sd=rets.std(ddof=1) if len(rets)>1 else 0
     return {'equity':clean(eq),'trades':trades,'metrics':{'net_profit':float(eq[-1]-capital),'return_pct':float((eq[-1]/capital-1)*100),'max_drawdown_pct':float(dd.max()*100),'closed_trades':len(pnl),'win_rate_pct':100*len(wins)/len(pnl) if pnl else None,'profit_factor':sum(wins)/-sum(losses) if losses else None,'sharpe':float(rets.mean()/sd*math.sqrt(annual_bars)) if annual_bars and sd>0 else None,'open_position':qty>0}}
+
+
+def indicator_available(d, specs, kind, bar_seconds=60):
+    """Return calculated series only when every required output is finite now."""
+    if not specs:return {}
+    identifiers=set()
+    for spec in specs:
+        root=ast.parse(spec['expr'],mode='eval')
+        identifiers.update(n.id for n in ast.walk(root) if isinstance(n,ast.Name))
+    volume_deps={'volume','obv','mfi','vwap'}
+    range_deps={'open','high','low','atr','adx','cci','mfi','vwap'}
+    if identifiers & volume_deps:
+        if kind!='ohlcv' or not (d.volume>0).any():return None
+    if kind=='observations' and identifiers & range_deps:return None
+    if 'vwap' in identifiers and bar_seconds>=86400:return None
+    result=indicators(d,specs)
+    if not all(len(v)>=2 and pd.notna(v.iloc[-1]) and math.isfinite(float(v.iloc[-1])) and int(v.notna().sum())>=2 for v in result.values()):return None
+    return result
