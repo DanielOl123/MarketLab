@@ -102,6 +102,44 @@ def demo():
         o=p;p=max(1,p*(1+.001+.012*math.sin(i/17)+rng.gauss(0,.009)));rows.append(row(1704067200+i*3600,o,max(o,p)*1.003,min(o,p)*.997,p,rng.randint(10,500)))
     return {'rows':rows,'kind':'ohlcv','label':'DEMO — synthetic data'}
 
+_pair_cache = {'until': 0, 'pairs': []}
+@app.get('/api/kraken/search')
+def kraken_search(q: str = Query(min_length=1,max_length=100)):
+    try:
+        if time.monotonic() >= _pair_cache['until']:
+            data=get('https://api.kraken.com/0/public/AssetPairs')
+            if data.get('error'): raise ValueError('Kraken search unavailable')
+            pairs=[]
+            for key, item in data['result'].items():
+                symbol=item.get('wsname') or item.get('altname') or key
+                if item.get('status') not in (None,'online') or not symbol: continue
+                pairs.append({'id':item.get('altname') or key,'label':symbol.replace('XBT','BTC')})
+            _pair_cache.update(until=time.monotonic()+300,pairs=pairs)
+        normalize=lambda v: ''.join(c for c in v.upper().replace('XBT','BTC') if c.isalnum())
+        term=normalize(q)
+        if not term: return []
+        rows=[p for p in _pair_cache['pairs'] if term in normalize(p['label']) or term in normalize(p['id'])]
+        return sorted(rows,key=lambda p:(normalize(p['label'])!=term,not normalize(p['label']).startswith(term),not p['label'].endswith('/USD'),p['label']))[:30]
+    except Exception:
+        raise HTTPException(502,'Kraken market search is temporarily unavailable')
+
+@app.get('/api/ibkr/search')
+def ibkr_search(q: str = Query(min_length=1,max_length=100)):
+    base=os.getenv('IBKR_GATEWAY_URL')
+    if not base: raise HTTPException(503,'Interactive Brokers is not connected yet. Configure its authenticated gateway first.')
+    try:
+        r=requests.get(base.rstrip('/')+'/iserver/secdef/search',params={'symbol':q},timeout=20,verify=os.getenv('IBKR_CA_BUNDLE') or True)
+        r.raise_for_status()
+        out=[]
+        for item in r.json():
+            if not isinstance(item,dict) or not item.get('conid'): continue
+            sections=item.get('sections') or []
+            if not any(section.get('secType')=='STK' for section in sections): continue
+            out.append({'id':str(item['conid']),'label':str(item.get('symbol') or q)+' — '+str(item.get('companyName') or item.get('description') or ''),'detail':str(item.get('description') or '')})
+        return out[:30]
+    except Exception:
+        raise HTTPException(502,'IBKR search unavailable. Check gateway session and permissions.')
+
 @app.get('/api/kraken')
 def kraken(pair:str='XBTUSD',interval:int=60):
     if interval not in [1,5,15,30,60,240,1440,10080,21600] or len(pair)>30:raise HTTPException(400,'Invalid pair/interval')
@@ -139,7 +177,7 @@ def poly(token:str=Query(min_length=1,max_length=100),fidelity:int=60):
 @app.get('/api/ibkr')
 def ibkr(conid:int,period:str='1m',bar:str='1h'):
     base=os.getenv('IBKR_GATEWAY_URL');
-    if not base:raise HTTPException(503,'Set IBKR_GATEWAY_URL on server and authenticate your IBKR gateway; or import CSV')
+    if not base:raise HTTPException(503,'Interactive Brokers is not connected yet. Configure its authenticated gateway first.')
     if conid<=0 or period not in ['1d','1w','1m','3m','1y'] or bar not in ['1min','5min','15min','1h','1d']:raise HTTPException(400,'Invalid request')
     try:
         # Trusted certificate required; point to a CA bundle if using a private gateway CA.

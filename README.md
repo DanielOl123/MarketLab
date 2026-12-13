@@ -1,4 +1,4 @@
-# MarketLab v0.3 — research MVP
+# MarketLab — research MVP
 
 Personal multi-market research terminal. Read-only market data and simulated trading; no live orders or brokerage credentials stored. This is a prototype, not a production-ready cloud service.
 
@@ -25,6 +25,10 @@ python -m uvicorn app:app --host 127.0.0.1 --port 8000
 Open http://127.0.0.1:8000. The demo loads automatically. The Dockerfile is included; `docker build -t marketlab .` and `docker run --rm -p 127.0.0.1:8000:8000 marketlab` expose it locally only.
 
 **Do not publish this development service to the open internet without authentication, request-size and rate limiting.** For private access from any network, deploy behind authenticated HTTPS (e.g. private VPN or access proxy) and set resource limits.
+
+## Simplified chart workspace (v0.4)
+
+The main UI exposes Kraken, Polymarket and IBKR only. Search by symbol or market question, click a result, and select a timeframe. Kraken defaults to BTC/USD; IBKR requires an authenticated gateway and permissions. Historical price observations from Polymarket are shown as a line in percent, not candles. Drag the chart to pan, drag the bottom/right axis to scale time/price independently, use wheel/pinch for time zoom or the on-screen X/Y controls. Drag panel handles to reorder the responsive grid; arrow buttons are an accessible alternative. Layout, watchlist and indicator selections are browser-local. The backtest engine and API remain in the repository; the old demo, CSV, replay and strategy panels are not shown in the simplified UI.
 
 ## Implemented
 
