@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.8.4')
+app=FastAPI(title='MarketLab',version='0.8.5')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -119,13 +119,18 @@ def kraken_search(q: str = Query(min_length=1,max_length=100)):
             for key, item in data['result'].items():
                 symbol=item.get('wsname') or item.get('altname') or key
                 if item.get('status') not in (None,'online') or not symbol: continue
-                pairs.append({'id':item.get('altname') or key,'label':symbol.replace('XBT','BTC')})
+                pairs.append({'id':item.get('altname') or key,'label':symbol.replace('XBT','BTC'),'ticker_key':key,'quote_unit':symbol.split('/')[-1] if '/' in symbol else ''})
             _pair_cache.update(until=time.monotonic()+300,pairs=pairs)
         normalize=lambda v: ''.join(c for c in v.upper().replace('XBT','BTC') if c.isalnum())
         term=normalize(q)
         if not term: return []
         rows=[p for p in _pair_cache['pairs'] if term in normalize(p['label']) or term in normalize(p['id'])]
-        return sorted(rows,key=lambda p:(normalize(p['label'])!=term,not normalize(p['label']).startswith(term),not p['label'].endswith('/USD'),p['label']))[:30]
+        matches=sorted(rows,key=lambda p:(normalize(p['label'])!=term,not normalize(p['label']).startswith(term),not p['label'].endswith('/USD'),p['label']))[:30]
+        tickers={}
+        if matches:
+            try:tickers=kraken_tickers(int(time.time()//5))
+            except Exception:pass
+        return [{**p,'price':ticker_price(tickers.get(p['ticker_key']) or tickers.get(p['id']) or {}),'price_type':'last trade'} for p in matches]
     except Exception:
         raise HTTPException(502,'Kraken market search is temporarily unavailable')
 
@@ -146,11 +151,35 @@ def ibkr_search(q: str = Query(min_length=1,max_length=100)):
     except Exception:
         raise HTTPException(502,'IBKR search unavailable. Check gateway session and permissions.')
 
+def finite_price(value, maximum=None):
+    try:
+        p=float(value)
+        return p if math.isfinite(p) and p>=0 and (maximum is None or p<=maximum) else None
+    except (ValueError,TypeError,OverflowError):return None
+
+def ticker_price(ticker):
+    try:return finite_price(ticker['c'][0])
+    except (KeyError,IndexError,TypeError):return None
+
+@lru_cache(maxsize=4)
+def kraken_tickers(slot):
+    data=get('https://api.kraken.com/0/public/Ticker')
+    if data.get('error'):raise ValueError('Kraken tickers unavailable')
+    return data['result']
+
+def outcome_prices(m):
+    import json
+    try:
+        raw=m.get('outcomePrices') or []
+        if isinstance(raw,str):raw=json.loads(raw)
+        return [finite_price(p,1) for p in raw] if isinstance(raw,list) else []
+    except (ValueError,TypeError):return []
+
 @lru_cache(maxsize=4)
 def kraken_leader(slot):
     # Compare quote turnover in USD, rather than incomparable base-asset units.
     pairs=get('https://api.kraken.com/0/public/AssetPairs')['result']
-    tickers=get('https://api.kraken.com/0/public/Ticker')['result']
+    tickers=kraken_tickers(int(time.time()//5))
     by_key={}
     for key,p in pairs.items():
         if p.get('status') not in (None,'online') or '/' not in str(p.get('wsname','')):continue
@@ -286,7 +315,9 @@ def poly_search(q:str=Query(min_length=2,max_length=100)):
                 tokens=m.get('clobTokenIds') or []; outcomes=m.get('outcomes') or []
                 if isinstance(tokens,str):tokens=json.loads(tokens)
                 if isinstance(outcomes,str):outcomes=json.loads(outcomes)
-                for t,o in zip(tokens,outcomes):out.append({'token':str(t),'condition':m.get('conditionId',''),'label':f"{m.get('question','Market')} — {o}"+(' [Closed]' if m.get('closed') else ''),'closed':bool(m.get('closed'))})
+                prices=outcome_prices(m)
+                for i,(token,o) in enumerate(zip(tokens,outcomes)):
+                    out.append({'token':str(token),'condition':m.get('conditionId',''),'label':f"{m.get('question','Market')} — {o}"+(' [Closed]' if m.get('closed') else ''),'closed':bool(m.get('closed')),'price':prices[i] if i<len(prices) else None,'price_type':'Gamma outcome price'})
         return sorted(out,key=lambda item:item.get('closed',False))[:100]
     except Exception as e:raise HTTPException(502,str(e))
 

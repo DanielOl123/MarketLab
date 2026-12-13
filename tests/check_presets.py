@@ -40,3 +40,11 @@ assert indicator_available(poly,[{'name':'m','expr':'obv()'}],'poly_ohlcv') is n
 assert indicator_available(poly,[{'name':'v','expr':'cvd()'}],'poly_ohlcv') is not None
 assert indicator_available(d,[{'name':'v','expr':'cvd()'}],'ohlcv') is None
 print('OHLCV AND SIGNED VOLUME CHECK: passed')
+
+from app import finite_price,ticker_price,outcome_prices
+assert ticker_price({'c':['123.45','1']})==123.45
+assert ticker_price({}) is None
+assert outcome_prices({'outcomePrices':'["0.72","0.28"]'})==[.72,.28]
+assert outcome_prices({'outcomePrices':['0','1','NaN','2']})==[0.,1.,None,None]
+assert outcome_prices({'outcomePrices':'invalid'})==[]
+print('SEARCH PRICE CHECK: passed')

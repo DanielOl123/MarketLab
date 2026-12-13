@@ -9,3 +9,5 @@
 #indicatorSearch{width:100%;margin-bottom:8px;font-size:16px}
 
 #indicatorAvailability{margin-bottom:6px;min-height:16px}
+
+.result-line{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;width:100%}.result-name{flex:1;min-width:0}.result-price{flex:none;color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
