@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.8.3')
+app=FastAPI(title='MarketLab',version='0.8.4')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -248,7 +248,7 @@ def aggregate(rows, unit, n, base):
     for r in rows:
         t=bucket(r['time'],unit,n)
         if out and out[-1]['time']==t:
-            z=out[-1]; z['high']=max(z['high'],r['high']); z['low']=min(z['low'],r['low']); z['close']=r['close']; z['volume']+=r['volume']
+            z=out[-1]; z['high']=max(z['high'],r['high']); z['low']=min(z['low'],r['low']); z['close']=r['close']; z['volume']+=r['volume']; z['turnover']=z.get('turnover',0)+r.get('turnover',0)
         else: out.append(dict(r,time=t))
     # Do not present an incompletely covered first bucket as a full historical candle.
     if out and rows[0]['time']>out[0]['time']: out=out[1:]
@@ -259,7 +259,7 @@ def kraken_raw(pair,base,slot):
     j=get('https://api.kraken.com/0/public/OHLC',{'pair':pair,'interval':base})
     if j.get('error'): raise ValueError('Kraken market unavailable')
     data=next(v for k,v in j['result'].items() if k!='last')
-    return [row(x[0],x[1],x[2],x[3],x[4],x[6]) for x in data]
+    return [dict(row(x[0],x[1],x[2],x[3],x[4],x[6]),turnover=float(x[5])*float(x[6])) for x in data]
 
 @app.get('/api/kraken')
 def kraken(pair:str=Query(default='XBTUSD',min_length=1,max_length=30),interval:str=Query(default='60',max_length=8)):
@@ -270,7 +270,7 @@ def kraken(pair:str=Query(default='XBTUSD',min_length=1,max_length=30),interval:
         rows=data if (unit=='minute' and n==base) or (unit=='week' and n==1) else aggregate(data,unit,n,base)
         if len(rows)<2: raise ValueError('Insufficient history for this interval')
         frame(rows)
-        return {'rows':rows,'kind':'ohlcv','label':f'Kraken {pair}','live':True,'updated':int(time.time()),'base_interval':base,'partial_last':True}
+        return {'rows':rows,'kind':'ohlcv','label':f'Kraken {pair}','live':True,'updated':int(time.time()),'base_interval':base,'partial_last':True,'volume_unit':'base asset','turnover_unit':'quote asset'}
     except ValueError as e:raise HTTPException(400,str(e))
     except Exception as exc:
         logging.getLogger('uvicorn.error').warning('Kraken upstream: %s',safe_upstream_error(exc))
@@ -340,17 +340,35 @@ def parse_poly_trades(payload,now,token):
                 ts=float(raw)
                 if ts>10**12:ts/=1000
             price=float(item['price'])
-            if math.isfinite(ts) and math.isfinite(price) and 0<=price<=1 and 0<ts<=now+60:result.append((ts,price))
+            size=None
+            try:
+                v=float(item.get('size'))
+                if math.isfinite(v) and v>0:size=v
+            except (TypeError,ValueError,OverflowError):pass
+            side=str(item.get('side') or '').upper()
+            if math.isfinite(ts) and math.isfinite(price) and 0<=price<=1 and 0<ts<=now+60:result.append((ts,price,size,side if side in ('BUY','SELL') else None))
         except (KeyError,ValueError,TypeError,OverflowError):continue
     return sorted(result,key=lambda x:x[0])
 
 def trade_candles(trades,unit,n):
     out=[]
-    for ts,price in trades:
+    for trade in trades:
+        ts,price,size,side=trade
         b=bucket(int(ts),unit,n)
         if out and out[-1]['time']==b:
             r=out[-1];r['high']=max(r['high'],price);r['low']=min(r['low'],price);r['close']=price;r['trade_count']+=1
-        else:out.append(dict(row(b,price,price,price,price,0),trade_count=1))
+        else:
+            r=dict(row(b,price,price,price,price,0),trade_count=1,volume_complete=True,side_complete=True,turnover=0.,delta=0.)
+            out.append(r)
+        if size is None:
+            r['volume_complete']=False;r['side_complete']=False
+        else:
+            r['volume']+=size;r['turnover']+=size*price
+            if side in ('BUY','SELL'):r['delta']+=size if side=='BUY' else -size
+            else:r['side_complete']=False
+    for r in out:
+        if not r['volume_complete']:r['volume']=0.;r['turnover']=None
+        if not r['side_complete']:r['delta']=None
     return out[-5000:]
 
 # Shared bounded archive: recent page refreshed every 5 s; one older page per
@@ -369,7 +387,7 @@ def trade_page(payload,token):
         seq=item.get('sequence_id')
         if seq is None:seq=item.get('id')
         key='seq:'+str(seq) if seq is not None else hashlib.sha256(json.dumps(item,sort_keys=True,separators=(',',':'),default=str).encode()).hexdigest()
-        result.append((key,parsed[0][0],parsed[0][1]))
+        result.append((key,*parsed[0]))
     return result
 
 def archive_state(token,condition):
@@ -395,8 +413,8 @@ def recent_poly_trades(token,condition,slot):
     with state['lock']:
         if state['latest_slot']!=slot:
             try:
-                response=get('https://data-api.polymarket.com/v2/trades',{'condition':condition,'limit':500})
-                for k,ts,p in trade_page(response,token):state['records'][k]=(ts,p)
+                response=get('https://data-api.polymarket.com/v2/trades',{'condition':condition,'limit':500,'taker_only':'true'})
+                for k,*trade in trade_page(response,token):state['records'][k]=tuple(trade)
                 state['latest_slot']=slot
                 if not state['started']:
                     state.update(started=True,cursor=next_cursor(response),pages=1,done=not next_cursor(response),next_at=time.monotonic()+2)
@@ -407,8 +425,8 @@ def recent_poly_trades(token,condition,slot):
             state['next_at']=time.monotonic()+5
             try:
                 previous=state['cursor']
-                payload=get('https://data-api.polymarket.com/v2/trades',{'condition':condition,'limit':500,'cursor':previous})
-                for k,ts,p in trade_page(payload,token):state['records'][k]=(ts,p)
+                payload=get('https://data-api.polymarket.com/v2/trades',{'condition':condition,'limit':500,'taker_only':'true','cursor':previous})
+                for k,*trade in trade_page(payload,token):state['records'][k]=tuple(trade)
                 state['pages']+=1
                 cursor=next_cursor(payload)
                 state['cursor']=cursor
@@ -453,7 +471,7 @@ def poly_history(token,fidelity,condition,slot):
     try:
         if not condition:condition=poly_market(token,slot//10).get('conditionId','')
         if re.fullmatch(r'0x[0-9a-fA-F]{64}',condition or ''):
-            response=get('https://data-api.polymarket.com/v2/trades',{'condition':condition,'limit':500})
+            response=get('https://data-api.polymarket.com/v2/trades',{'condition':condition,'limit':500,'taker_only':'true'})
             points=parse_poly_points(response,now,token)
             if len(points)>=2:
                 log.info('Polymarket v2 trades OK: %s observations',len(points))
@@ -488,8 +506,11 @@ def poly(token:str=Query(min_length=1,max_length=100),fidelity:str=Query(default
     try:trades,archive=recent_poly_trades(token,condition,now//5)
     except Exception as exc:log.warning('Polymarket candle trades upstream: %s',safe_upstream_error(exc))
     rows=trade_candles(trades,unit,n)
-    kind='poly_ohlc' if rows else 'observations'
-    source='Executed trades · OHLC (no volume)'
+    volume_ok=bool(rows) and all(r['volume_complete'] for r in rows)
+    kind=('poly_ohlcv' if volume_ok else 'poly_ohlc') if rows else 'observations'
+    source='Executed taker fills · '+('OHLCV · shares' if volume_ok else 'OHLC · volume incomplete')
+    if rows:rows[0]['partial_history']=not archive.get('complete',False) or bool(archive.get('limit'))
+    log.info('POLY VOLUME CHECK: candles=%d complete=%s sized_trades=%d signed_trades=%d shares=%g',len(rows),volume_ok,sum(x[2] is not None for x in trades),sum(x[2] is not None and x[3] is not None for x in trades),sum(x[2] or 0 for x in trades))
     if not rows:
         resolution=min(n,1440) if unit=='minute' else 1440
         points,source=poly_history(token,resolution,condition,now//60)
@@ -512,7 +533,7 @@ def poly(token:str=Query(min_length=1,max_length=100),fidelity:str=Query(default
         except Exception:pass
     log.info('Polymarket chart result: %d %s; archive pages=%s trades=%s complete=%s; quote=%s',len(rows),kind,archive.get('pages'),archive.get('trades'),archive.get('complete'),quote_type or 'unavailable')
     return {'rows':rows,'kind':kind,'label':'Polymarket','history_source':source,
-            'quote':quote,'quote_type':quote_type,'updated':now,'trade_time':trade_time,'archive':archive,'first_trade_time':int(trades[0][0]) if trades else None,'bar_seconds':n*60 if unit=='minute' else n*604800 if unit=='week' else n*2629746,
+            'volume_unit':'shares' if kind=='poly_ohlcv' else None,'turnover_unit':'USDC' if kind=='poly_ohlcv' else None,'quote':quote,'quote_type':quote_type,'updated':now,'trade_time':trade_time,'archive':archive,'first_trade_time':int(trades[0][0]) if trades else None,'bar_seconds':n*60 if unit=='minute' else n*604800 if unit=='week' else n*2629746,
             'live':quote_type=='midpoint','quote_available':quote is not None,
             'notice':None if len(rows)>=2 else 'Limited history at this interval; try another timeframe.'}
 
@@ -538,7 +559,7 @@ def run(req:Run):
     try:
         if os.getenv('MARKETLAB_PUBLIC') == '1' and (req.simulate or len(req.rows)>5000):
             raise ValueError('Public mode supports indicator calculations on up to 5000 rows, not strategy execution')
-        d=frame(req.rows,allow_zero=req.kind in ('observations','poly_ohlc') and not req.simulate); env=indicators(d,[{'name':i.name,'expr':i.expr} for i in req.specs]); out={'indicators':{k:clean(v) for k,v in env.items()}}
+        d=frame(req.rows,allow_zero=req.kind in ('observations','poly_ohlc','poly_ohlcv') and not req.simulate); env=indicators(d,[{'name':i.name,'expr':i.expr} for i in req.specs]); out={'indicators':{k:clean(v) for k,v in env.items()}}
         if req.simulate:
             if req.kind!='ohlcv':raise ValueError('Sampled price history cannot support this OHLC execution simulator')
             out.update(backtest(d,env,req.entry,req.exit,req.capital,req.fee_bps,req.slip_bps,req.annual_bars))
@@ -559,7 +580,7 @@ class IndicatorScan(BaseModel):
 def indicator_scan(req:IndicatorScan):
     from engine import indicator_available
     try:
-        if req.kind not in ('ohlcv','poly_ohlc','observations'):raise ValueError('Unknown data kind')
+        if req.kind not in ('ohlcv','poly_ohlc','poly_ohlcv','observations'):raise ValueError('Unknown data kind')
         if sum(len(g.specs) for g in req.groups)>128:raise ValueError('Too many formula series')
         unit,n,_=timeframe(req.interval)
         seconds=n*60 if unit=='minute' else n*604800 if unit=='week' else n*2629746

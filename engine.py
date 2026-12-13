@@ -18,7 +18,7 @@ def frame(rows,allow_zero=False):
 
 def evaluate(expr,d,extra=None):
     if len(expr)>500: raise ValueError('Expression too long')
-    root=ast.parse(expr,mode='eval'); env={k:d[k] for k in FIELDS}; env.update(extra or {})
+    root=ast.parse(expr,mode='eval'); env={k:d[k] for k in FIELDS}; env.update({k:pd.to_numeric(d[k],errors='coerce') for k in ('turnover','delta') if k in d}); env.update(extra or {})
     def series(x): return x if isinstance(x,pd.Series) else pd.Series(x,index=d.index)
     def period(n):
         if type(n) not in (int,float) or not math.isfinite(n) or n!=int(n) or not 1<=n<=2000: raise ValueError('Period must be an integer 1–2000')
@@ -51,8 +51,9 @@ def evaluate(expr,d,extra=None):
         return (100-100/(1+pos/neg)).mask((pos==0)&(neg==0),50)
     def vwap():
         tp=(d.high+d.low+d.close)/3; days=d.time//86400
-        return (tp*d.volume).groupby(days).cumsum()/d.volume.groupby(days).cumsum()
-    funcs={'wma':wma,'cci':cci,'adx':adx,'obv':obv,'mfi':mfi,'vwap':vwap,'sma':sma,'ema':ema,'rsi':rsi,'std':lambda x,n:series(x).rolling(period(n)).std(ddof=0),'highest':lambda x,n:series(x).rolling(period(n)).max(),'lowest':lambda x,n:series(x).rolling(period(n)).min(),'lag':lambda x,n:series(x).shift(period(n)),'crossup':cross,'crossdown':lambda a,b:cross(b,a),'abs':abs,'roc':lambda x,n:series(x).pct_change(period(n),fill_method=None)*100,'atr':lambda n:pd.concat([d.high-d.low,(d.high-d.close.shift()).abs(),(d.low-d.close.shift()).abs()],axis=1).max(axis=1).ewm(alpha=1/period(n),adjust=False,min_periods=period(n)).mean()}
+        notional=pd.to_numeric(d.turnover,errors='coerce') if 'turnover' in d and pd.to_numeric(d.turnover,errors='coerce').notna().all() else tp*d.volume
+        return notional.groupby(days).cumsum()/d.volume.groupby(days).cumsum()
+    funcs={'wma':wma,'cci':cci,'adx':adx,'obv':obv,'mfi':mfi,'vwap':vwap,'cvd':lambda:pd.to_numeric(d['delta'],errors='coerce').cumsum(),'sma':sma,'ema':ema,'rsi':rsi,'std':lambda x,n:series(x).rolling(period(n)).std(ddof=0),'highest':lambda x,n:series(x).rolling(period(n)).max(),'lowest':lambda x,n:series(x).rolling(period(n)).min(),'lag':lambda x,n:series(x).shift(period(n)),'crossup':cross,'crossdown':lambda a,b:cross(b,a),'abs':abs,'roc':lambda x,n:series(x).pct_change(period(n),fill_method=None)*100,'atr':lambda n:pd.concat([d.high-d.low,(d.high-d.close.shift()).abs(),(d.low-d.close.shift()).abs()],axis=1).max(axis=1).ewm(alpha=1/period(n),adjust=False,min_periods=period(n)).mean()}
     ops={ast.Add:operator.add,ast.Sub:operator.sub,ast.Mult:operator.mul,ast.Div:operator.truediv,ast.BitAnd:operator.and_,ast.BitOr:operator.or_,ast.Gt:operator.gt,ast.Lt:operator.lt,ast.GtE:operator.ge,ast.LtE:operator.le,ast.Eq:operator.eq,ast.NotEq:operator.ne}
     if sum(1 for _ in ast.walk(root))>100: raise ValueError('Expression too complex')
     def run(n):
@@ -69,7 +70,7 @@ def indicators(d, specs, extra=None):
     env={}
     for item in specs:
         name=item['name'];
-        if not name.isidentifier() or name in FIELDS or name in env or name.startswith('_'): raise ValueError('Invalid/duplicate indicator name')
+        if not name.isidentifier() or name in FIELDS+['turnover','delta'] or name in env or name.startswith('_'): raise ValueError('Invalid/duplicate indicator name')
         env[name]=evaluate(item['expr'],d,{**(extra or {}),**env})
     return env
 
@@ -97,10 +98,13 @@ def indicator_available(d, specs, kind, bar_seconds=60, extra=None):
     for spec in specs:
         root=ast.parse(spec['expr'],mode='eval')
         identifiers.update(n.id for n in ast.walk(root) if isinstance(n,ast.Name))
-    volume_deps={'volume','obv','mfi','vwap'}
+    volume_deps={'volume','obv','mfi','vwap','turnover','delta','cvd'}
     range_deps={'open','high','low','atr','adx','cci','mfi','vwap'}
     if identifiers & volume_deps:
-        if kind!='ohlcv' or not (d.volume>0).any():return None
+        if kind not in ('ohlcv','poly_ohlcv') or not (d.volume>0).any():return None
+        if 'volume_complete' in d and not d.volume_complete.eq(True).all():return None
+    if identifiers & {'delta','cvd'} and ('delta' not in d or not np.isfinite(pd.to_numeric(d.delta,errors='coerce')).all()):return None
+    if 'turnover' in identifiers and ('turnover' not in d or not np.isfinite(pd.to_numeric(d.turnover,errors='coerce')).all()):return None
     if kind=='observations' and identifiers & range_deps:return None
     if 'vwap' in identifiers and bar_seconds>=86400:return None
     result=indicators(d,specs,extra)

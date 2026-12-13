@@ -27,3 +27,16 @@ print('INDICATOR AVAILABILITY CHECK: passed')
 
 base=indicator_available(d,[{'name':'base','expr':'sma(close, 20)'}],'ohlcv')
 assert indicator_available(d,[{'name':'derived','expr':'base * 2'}],'ohlcv',60,base) is not None
+
+from app import parse_poly_trades,trade_candles
+payload={'data':[{'token_id':'1','timestamp':122,'price':.5,'size':20,'side':'SELL'},{'token_id':'1','timestamp':121,'price':.2,'size':10,'side':'BUY'},{'token_id':'2','timestamp':121,'price':.99,'size':999,'side':'BUY'}]}
+bars=trade_candles(parse_poly_trades(payload,200,'1'),'minute',1)
+assert len(bars)==1 and bars[0]['volume']==30 and bars[0]['turnover']==12 and bars[0]['delta']==-10
+assert bars[0]['volume_complete'] and bars[0]['side_complete']
+missing=trade_candles(parse_poly_trades({'data':[{'token_id':'1','timestamp':121,'price':.3}]},200,'1'),'minute',1)
+assert not missing[0]['volume_complete'] and missing[0]['turnover'] is None
+poly=frame([dict(x,turnover=x['volume']*x['close'],delta=x['volume'],volume_complete=True) for x in rows],allow_zero=True)
+assert indicator_available(poly,[{'name':'m','expr':'obv()'}],'poly_ohlcv') is not None
+assert indicator_available(poly,[{'name':'v','expr':'cvd()'}],'poly_ohlcv') is not None
+assert indicator_available(d,[{'name':'v','expr':'cvd()'}],'ohlcv') is None
+print('OHLCV AND SIGNED VOLUME CHECK: passed')
