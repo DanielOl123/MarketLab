@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.6.0')
+app=FastAPI(title='MarketLab',version='0.6.1')
 
 import base64, binascii, secrets, threading
 from collections import deque
@@ -215,8 +215,8 @@ def poly_search(q:str=Query(min_length=2,max_length=100)):
                 tokens=m.get('clobTokenIds') or []; outcomes=m.get('outcomes') or []
                 if isinstance(tokens,str):tokens=json.loads(tokens)
                 if isinstance(outcomes,str):outcomes=json.loads(outcomes)
-                for t,o in zip(tokens,outcomes):out.append({'token':str(t),'condition':m.get('conditionId',''),'label':f"{m.get('question','Market')} — {o}"})
-        return out[:100]
+                for t,o in zip(tokens,outcomes):out.append({'token':str(t),'condition':m.get('conditionId',''),'label':f"{m.get('question','Market')} — {o}"+(' [Closed]' if m.get('closed') else ''),'closed':bool(m.get('closed'))})
+        return sorted(out,key=lambda item:item.get('closed',False))[:100]
     except Exception as e:raise HTTPException(502,str(e))
 
 import re, logging
@@ -235,38 +235,63 @@ def poly_market(token,slot):
         if token in list(map(str,ids)): return m
     return {}
 
+def parse_poly_points(payload, now, token=None):
+    """Parse Data API v2 points or token-filtered executions; preserve real timestamps."""
+    result={}
+    if not isinstance(payload,dict) or not isinstance(payload.get('data'),list):
+        raise ValueError('Unexpected Data API v2 payload')
+    for item in payload['data']:
+        try:
+            if token is not None and str(item.get('token_id'))!=token: continue
+            p=float(item['price'])
+            raw=item['timestamp']
+            if isinstance(raw,str) and not raw.replace('.','',1).isdigit():
+                ts=int(datetime.fromisoformat(raw.replace('Z','+00:00')).timestamp())
+            else:
+                ts=int(float(raw))
+                if ts>10**12:ts//=1000
+            if math.isfinite(p) and 0<=p<=1 and 0<ts<=now+60:result[ts]=p
+        except (KeyError,ValueError,TypeError,OverflowError):continue
+    return result
+
 @lru_cache(maxsize=32)
 def poly_history(token,fidelity,condition,slot):
     now=int(time.time())
-    # Explicit range: at most 1,440 one-minute points; wider windows for higher resolutions.
-    days=1 if fidelity==1 else 7 if fidelity<=15 else 30 if fidelity<=60 else 365
-    windows=[{'startTs':now-days*86400,'endTs':now,'fidelity':fidelity},
-             {'interval':'1d' if fidelity<=5 else '1w' if fidelity<=15 else 'max','fidelity':fidelity}]
-    best={}
+    bucket_seconds=max(60,min(86400,fidelity*60))
+    days=1 if fidelity<=2 else 7 if fidelity<=15 else 15
+    windows=[{'start':now-days*86400,'end':now,'bucket_seconds':bucket_seconds},
+             {'interval':'max','bucket_seconds':max(600,bucket_seconds)}]
+    if fidelity>=1440:windows.reverse()
+    best={}; best_source='History unavailable'
     for params in windows:
         try:
-            j=get('https://clob.polymarket.com/prices-history',dict(params,market=token))
+            query=dict(params,token_id=token,limit=5000)
             points={}
-            for x in j.get('history',[]):
-                p=float(x['p']); ts=int(x['t'])
-                if 0<=p<=1 and 0<ts<=now+60: points[ts]=p
-            if len(points)>=2:return points,'CLOB history'
-            if len(points)>len(best):best=points
-        except Exception as exc:log.warning('Polymarket history upstream: %s',safe_upstream_error(exc))
-    # Fallback: real executed trades from the public Data API, filtered by outcome token.
+            for _ in range(2):
+                response=get('https://data-api.polymarket.com/v2/prices-history',query)
+                points.update(parse_poly_points(response,now))
+                cursor=(response.get('pagination') or {}).get('next_cursor')
+                if not cursor or len(points)>=5000 or cursor==query.get('cursor'):break
+                query['cursor']=cursor
+            source='Polymarket Data API v2 history'
+            if params.get('interval')=='max' and fidelity<10:source+=' (coarser historical samples)'
+            if len(points)>=2:
+                log.info('Polymarket v2 history OK: %s observations',len(points))
+                return points,source
+            if len(points)>len(best):best,best_source=points,source
+        except Exception as exc:log.warning('Polymarket v2 history upstream: %s',safe_upstream_error(exc))
+    # Current v2 trades endpoint; condition filter and token filter prevent mixing outcomes.
     try:
         if not condition:condition=poly_market(token,slot//10).get('conditionId','')
         if re.fullmatch(r'0x[0-9a-fA-F]{64}',condition or ''):
-            j=get('https://data-api.polymarket.com/trades',{'market':condition,'limit':500,'takerOnly':'true'})
-            points={}
-            for x in reversed(j if isinstance(j,list) else []):
-                if str(x.get('asset'))!=token:continue
-                p=float(x['price']);ts=int(x['timestamp'])
-                if 0<=p<=1 and 0<ts<=now+60:points[ts]=p
-            if len(points)>=2:return points,'Recent executed trades'
-            if len(points)>len(best):return points,'Recent executed trades'
-    except Exception as exc:log.warning('Polymarket trades upstream: %s',safe_upstream_error(exc))
-    return best,'CLOB history' if best else 'History unavailable'
+            response=get('https://data-api.polymarket.com/v2/trades',{'condition':condition,'limit':500})
+            points=parse_poly_points(response,now,token)
+            if len(points)>=2:
+                log.info('Polymarket v2 trades OK: %s observations',len(points))
+                return points,'Recent executed trades (Data API v2)'
+            if len(points)>len(best):best,best_source=points,'Recent executed trades (Data API v2)'
+    except Exception as exc:log.warning('Polymarket v2 trades upstream: %s',safe_upstream_error(exc))
+    return best,best_source
 
 @lru_cache(maxsize=64)
 def poly_quote(token,slot):
@@ -305,6 +330,7 @@ def poly(token:str=Query(min_length=1,max_length=100),fidelity:str=Query(default
             p=float(prices[list(map(str,ids)).index(token)])
             if 0<=p<=1:quote,quote_type=p,'Gamma snapshot (time unavailable)'
         except Exception:pass
+    log.info('Polymarket chart result: %d points; source=%s; quote=%s',len(rows),source,quote_type or 'unavailable')
     return {'rows':rows,'kind':'observations','label':'Polymarket','history_source':source,
             'quote':quote,'quote_type':quote_type,'updated':int(time.time()),'live':quote_type=='midpoint',
             'notice':None if len(rows)>=2 else 'Not enough historical observations at this interval. Try another interval. Current quote is shown separately if available.'}
@@ -337,4 +363,32 @@ def run(req:Run):
             out.update(backtest(d,env,req.entry,req.exit,req.capital,req.fee_bps,req.slip_bps,req.annual_bars))
         return out
     except (ValueError,TypeError,SyntaxError,KeyError,OverflowError,ZeroDivisionError) as e:raise HTTPException(400,str(e))
+@app.on_event('startup')
+def public_feed_smoke_test():
+    if os.getenv('MARKETLAB_PUBLIC')!='1':return
+    def check():
+        try:
+            result=kraken('XBTUSD','60')
+            log.info('FEED CHECK Kraken BTC/USD 1h: %d real candles',len(result['rows']))
+        except Exception as exc:log.warning('FEED CHECK Kraken failed: %s',safe_upstream_error(exc))
+        # The public outcome reported by the user; check exactly this historical series.
+        try:
+            token='48425250338960846020838731645894417726981557454206183205779396320943832054534'
+            condition='0x8771fe78b111e770a6d61cb3957a9667b05e06dc8fb357564be69f2d732f09fe'
+            result=poly(token,'1D',condition)
+            log.info('FEED CHECK Polymarket requested market 1D: %d real observations; %s; quote=%s',len(result['rows']),result['history_source'],result['quote_type'])
+        except Exception as exc:log.warning('FEED CHECK Polymarket requested market failed: %s',safe_upstream_error(exc))
+        try:
+            import json
+            markets=get('https://gamma-api.polymarket.com/markets',{'active':'true','closed':'false','limit':5,'order':'volume24hr','ascending':'false'})
+            for market in markets if isinstance(markets,list) else []:
+                ids=market.get('clobTokenIds') or []
+                if isinstance(ids,str):ids=json.loads(ids)
+                if not ids:continue
+                result=poly(str(ids[0]),'60',str(market.get('conditionId') or ''))
+                log.info('FEED CHECK Polymarket active market 1h: %d real observations; %s; quote=%s',len(result['rows']),result['history_source'],result['quote_type'])
+                if len(result['rows'])>=2:break
+        except Exception as exc:log.warning('FEED CHECK Polymarket active market failed: %s',safe_upstream_error(exc))
+    threading.Thread(target=check,daemon=True,name='public-feed-check').start()
+
 app.mount('/',StaticFiles(directory=Path(__file__).parent/'static',html=True),name='static')

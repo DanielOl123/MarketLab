@@ -89,3 +89,6 @@ External providers require network access; live responses, IBKR credentials, clo
 
 ## v0.6 workspace
 Grouped timeframe buttons; keyboard-aware result list; up to four independent chart windows, optional floating layout with drag/resize. Polymarket history retries with explicit time bounds, falls back to actual trades for the matching outcome, and shows quotes separately when history is sparse. No synthetic price history. Public read-only restrictions remain. External APIs may be unavailable or rate-limited.
+
+## v0.6.1
+Polymarket price history and trade fallback use the current Data API v2 (token_id, bucket_seconds and cursor). Lower indicators support horizontal-only panning, centered Y zoom, draggable height, date and value readout. A one-time public feed check logs real Kraken and Polymarket results at service startup.

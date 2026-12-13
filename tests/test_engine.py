@@ -91,3 +91,10 @@ def test_custom_timeframe():
 def test_observations_can_include_zero():
     from engine import frame
     assert frame(data([0,1]),allow_zero=True).close.iloc[0]==0
+
+def test_polymarket_v2_parse():
+    from app import parse_poly_points
+    p={'data':[{'timestamp':100,'price':0.0},{'timestamp':'101','price':'0.4'},{'timestamp':102,'price':2}]}
+    assert parse_poly_points(p,200)=={100:0,101:0.4}
+    p={'data':[{'token_id':'1','timestamp':100,'price':0.6},{'token_id':'2','timestamp':101,'price':0.8}]}
+    assert parse_poly_points(p,200,'1')=={100:0.6}
