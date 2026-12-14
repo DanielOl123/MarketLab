@@ -135,3 +135,6 @@ Minimal branding: MarketLab plus version in the header, no footer. A native SVG 
 
 ## v0.9.0
 Each chart window has separate source profiles (Kraken, Polymarket, IBKR). Indicator selection/order, custom and edited definitions, colors, pane heights, preferred chart type, floating/docked layout, extra chart windows and positions are isolated per source. Last market/timeframe memory remains separate. Chart zoom and manual Y scales for price and indicator panes are additionally remembered by instrument and timeframe (up to 100 per source/window); latest-follow mode and historical time anchor are restored. Existing shared settings migrate once to the last open source, other sources start independently. Watchlist remains shared. Data availability is recomputed on each source, without deleting saved choices. Settings stay in local browser storage.
+
+## v0.9.1
+Select any available indicator to add it immediately; the chooser resets and excludes already-active items, and removing one makes it selectable again. Removed the built-in Last price line, axis badge, midpoint marker and automatic insertion in all source profiles. Existing saved Last selections and overrides are ignored and cleaned on load. The normal market price headline and genuine historical candle/line data remain. Custom indicators and independent source settings are preserved.

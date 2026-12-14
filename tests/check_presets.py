@@ -77,3 +77,8 @@ for n in (192,512):
     p=(static/'icons'/f'icon-{n}.png').read_bytes()
     assert p[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',p[16:24])==(n,n)
 print('APP HEADER AND LAUNCHER ICON CHECK: passed')
+
+js=(static/'app.js').read_text()
+assert 'id="addInd"' not in html and "$('preset').onchange" in js
+assert 'lastValue()' not in js and 'Last · current price' not in js and 'openLastEditor' not in js
+print('INDICATOR PICKER AND PRICE LINE CHECK: passed')
