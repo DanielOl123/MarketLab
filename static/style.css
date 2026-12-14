@@ -17,3 +17,5 @@
 .drawingtools,.replaybar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0}.drawingtools input[type=color]{width:38px;height:36px;padding:4px}.replaybar{padding:8px;border:1px solid var(--line);border-radius:8px}.replaybar[hidden]{display:none}.replaybar label input{font-size:14px}.replaybar label{min-width:180px}.drawingtools button,.replaybar button{font-size:12px;padding:7px 9px}
 
 .settings-tools{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}.settings-tools button{font-size:12px;padding:6px 9px;color:var(--muted)}
+
+#chart{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overscroll-behavior:contain}#chart.drawing-mode{cursor:crosshair}.drawing-hint{margin:4px 0 8px}@media(pointer:coarse){.drawingtools button,.drawingtools select,.replaybar button,.replaybar select{min-height:44px;font-size:14px}.drawingtools input[type=color]{height:44px;width:44px}.drawingtools{gap:8px}.drawingtools select{flex:1;min-width:145px}}
