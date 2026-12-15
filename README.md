@@ -187,3 +187,6 @@ Build fix for v0.9.15: restore the existing ranking cache to polymarket_ranked, 
 
 ## v0.9.16
 Keep the selected cohort of up to 30 matches under continuous live monitoring after the initial search. Fix the watch and chart snapshot cache timestamp to use collection start time, so slow collection cannot cause the next cycle to reuse an already-old snapshot. Add an independent five-second recovery timer, 45-second client request timeout, rate-limit retry handling, and a visible last successful check timestamp and cycle count. No automatic replenishment; confirmed failed signals are removed as before. Polling remains visible-tab only and does not overlap within a client loop.
+
+## v0.9.17
+Remove the volume threshold and the 30-result display/search cap. Use Gamma keyset pagination with a fixed scan-start anchor and a 72-hour end-date window, ascending endDate; validate each returned market locally. Keep all verified matches sorted by scheduled end. Monitor in successive batches of up to 30 outcomes, removing confirmed failures and expired markets. The five-second interval is a target for small lists; large lists necessarily take longer for a complete refresh. New searches remain manual, Stop search retains received results. Date is the provider's scheduled end, not a guaranteed closing or resolution time.

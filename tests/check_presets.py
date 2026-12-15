@@ -112,24 +112,30 @@ assert 'id="testStrategy" hidden disabled' in html and 'id="recordFlow" hidden d
 assert all('id="'+k+'"' not in html for k in ('flowSpread','flowDepth','flowTrades','flowDirection'))
 print('ORDER FLOW DEFAULTS CHECK: passed')
 
-from app import flow_market_volume,flow_market_page,flow_scan_page,_FLOW_VOLUME_MIN
-assert _FLOW_VOLUME_MIN==10000 and flow_market_volume({'volume24hr':10000})==10000
-assert flow_market_volume({'volumeNum':1000000}) is None
+from app import flow_market_volume,flow_market_page,flow_scan_page,_FLOW_EXPIRY_SECONDS
+from datetime import datetime,timezone
+assert _FLOW_EXPIRY_SECONDS==72*3600 and flow_market_volume({'volumeNum':1000000}) is None
 import app as flow_module
 from unittest.mock import patch
-mock_markets=[{'id':'a','active':True,'closed':False,'conditionId':'0x'+'1'*64,'question':'A','volume24hr':10000,'clobTokenIds':'["1","2"]','outcomes':'["Yes","No"]','outcomePrices':'["0.5","0.5"]'},{'id':'b','active':True,'closed':False,'conditionId':'0x'+'2'*64,'question':'B','volume24hr':9999,'clobTokenIds':'["3","4"]','outcomes':'["Yes","No"]'}]
+anchor=1800000000
+def mock_market(i,seconds,volume=None):
+    m={'id':str(i),'active':True,'closed':False,'conditionId':'0x'+str(i)*64,'question':str(i),'clobTokenIds':[str(i*2-1),str(i*2)],'outcomes':['Yes','No'],'outcomePrices':['0.5','0.5'],'endDate':datetime.fromtimestamp(anchor+seconds,timezone.utc).isoformat()}
+    if volume is not None:m['volume24hr']=volume
+    return m
+mock_markets=[mock_market(1,1,0),mock_market(2,72*3600),mock_market(3,72*3600+1,10000000),mock_market(4,0,10000000)]
 with patch.object(flow_module,'get',return_value={'markets':mock_markets,'next_cursor':'next'}) as mocked:
-    outcomes,cursor,count,invalid=flow_market_page()
-    assert len(outcomes)==2 and cursor=='' and count==1 and invalid==0
-    assert 'end_date_max' not in mocked.call_args.args[1] and 'end_date_min' not in mocked.call_args.args[1]
-with patch.object(flow_module,'get',return_value={'markets':mock_markets[:1],'next_cursor':'next'}):
-    assert flow_market_page()[1]=='next'
-with patch.object(flow_module,'flow_market_page',return_value=(outcomes,'',1,0)),patch.object(flow_module,'flow_batch_books',return_value=({'1':{'obi':.29},'2':{'obi':-.31}},0)),patch.object(flow_module,'flow_candidate_group',return_value=([],0)) as candidate:
-    result=flow_scan_page(901,5,.3,'test-cursor')
+    outcomes,cursor,count,invalid=flow_market_page(anchor=anchor)
+    assert len(outcomes)==4 and cursor=='next' and count==2 and invalid==0
+    params=mocked.call_args.args[1]
+    assert params['order']=='endDate' and params['ascending']=='true'
+    assert 'end_date_min' in params and 'end_date_max' in params and 'volume_num_min' not in params
+    assert {m['condition'] for m in outcomes}=={'0x'+'1'*64,'0x'+'2'*64}
+with patch.object(flow_module,'flow_market_page',return_value=(outcomes[:2],'',1,0)),patch.object(flow_module,'flow_batch_books',return_value=({'1':{'obi':.29},'2':{'obi':-.31}},0)),patch.object(flow_module,'flow_candidate_group',return_value=([],0)) as candidate:
+    result=flow_scan_page(901,5,.3,'test-cursor',anchor)
     assert result['checked']==2 and result['obi_filtered']==1 and result['candidates']==1
     assert candidate.call_args.args[0][0]['id']=='2'
-assert '$10,000' in html and 'order-flow-page' in (static/'strategies.js').read_text()
-print('FULL VOLUME SCREEN AND OBI FIRST CHECK: passed')
+assert '72 hours' in html and 'order-flow-page' in (static/'strategies.js').read_text()
+print('72 HOUR SCREEN AND OBI FIRST CHECK: passed')
 
 from app import flow_end_date
 assert flow_end_date({'endDate':'2026-12-16T12:00:00Z'})[0]<flow_end_date({'endDate':'2026-12-17T12:00:00Z'})[0]
@@ -157,18 +163,18 @@ with patch.object(flow_module,'flow_batch_books',return_value=({},1)),patch.obje
     watch=flow_watch_snapshots([{'id':'456','condition':'0x'+'4'*64}],900,5)
     assert watch['rows'][0]['cvd_ratio']==1 and watch['rows'][0]['obi'] is None
 strategy_js=(static/'strategies.js').read_text()
-assert 'MAX_FLOW_RESULTS=30' in strategy_js and '.slice(0,MAX_FLOW_RESULTS)' in strategy_js and 'order-flow-watch' in strategy_js and 'Close result' not in strategy_js and 'closedResults' not in strategy_js
+assert 'FLOW_WATCH_BATCH=30' in strategy_js and 'MAX_FLOW_RESULTS' not in strategy_js and 'order-flow-watch' in strategy_js and 'Close result' not in strategy_js and 'closedResults' not in strategy_js
 assert all('id="'+k+'"' in html for k in ('flowWatchStatus','hideCvdPane','hideObiPane'))
-print('THIRTY LIVE STRATEGY RESULTS CHECK: passed')
+print('BOUNDED WATCH BATCH CHECK: passed')
 
 assert 'FLOW_REFRESH_MS=5000' in strategy_js and 'scheduleWatchRefresh(delay=FLOW_REFRESH_MS)' in strategy_js and 'scheduleFlow(ms=FLOW_REFRESH_MS)' in strategy_js
 assert 'Results refresh every 5 seconds' in html
 print('FIVE SECOND STRATEGY REFRESH CHECK: passed')
 
-assert 'const full=n>=MAX_FLOW_RESULTS' in strategy_js and "cursor=full?'':" in strategy_js
+assert 'cursor=data.next_cursor' in strategy_js and 'offset+=FLOW_WATCH_BATCH' in strategy_js
 assert 'if(verifiedFailure(row,p)){watchedRows.delete(id)' in strategy_js
 assert len(FlowWatchRequest(targets=[{'id':str(i),'condition':'0x'+'4'*64} for i in range(30)]).targets)==30
-print('STOP AT THIRTY AND REMOVE INVALID SIGNALS CHECK: passed')
+print('UNLIMITED RESULTS AND REMOVE INVALID SIGNALS CHECK: passed')
 
 from app import poly_event_url
 assert poly_event_url({'events':[{'slug':'example-event'}]})=='https://polymarket.com/event/example-event'
