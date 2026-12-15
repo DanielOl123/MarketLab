@@ -192,7 +192,7 @@ function finishDrawing(e){if(drawingPointer!==e.pointerId)return $('drawTool').v
 $('drawTool').onchange=()=>{discardDrawing();pointers.clear();drag=null;crosshair=null;updateDrawingMode();redraw()};
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
 $('drawUndo').onclick=()=>{const list=[...drawingList()];list.pop();writeDrawings(list);redraw()};
-$('drawClear').onclick=()=>{if(drawingList().length&&confirm('Remove drawings for this instrument and timeframe?')){writeDrawings([]);redraw()}};
+$('drawClear').onclick=()=>{if(drawingList().length){writeDrawings([]);redraw()}};
 // Replay: frozen historical snapshot, only the revealed prefix reaches indicators.
 function utcInput(t){return new Date(t*1000).toISOString().slice(0,16)}
 function replayIndex(data,t){return data.findIndex(r=>r.time>=t)}

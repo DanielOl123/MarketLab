@@ -146,3 +146,6 @@ Portable settings backup/restore exports JSON for the MarketLab local storage na
 
 ## v0.9.3
 Mobile drawing uses unified Pointer Events (touch, pen, mouse), pointer capture, continuous time/price coordinates, ignores additional pointers while drawing, supports coalesced pen events and commits the final touch position. Pan mode retains two-finger pinch. Auto refresh and replay advancement defer while drawing; touch targets are at least 44px on coarse pointers. Drawings remain browser-local.
+
+## v0.9.4
+Clear drawings immediately removes drawings for the current instrument, timeframe and live/replay mode, without a confirmation dialog.
