@@ -199,3 +199,6 @@ Display the original Polymarket Gamma outcomePrices value for the exact Yes/No o
 
 ## v0.9.20
 Polymarket charts keep the actual executed-trade OHLCV rows unchanged, but render an explicitly marked current quote preview at the server's current interval bucket while following the latest data. Its close equals the current midpoint shown in the header, even when trade history is delayed; high/low reflect observed quote samples and any real trades in the same bucket. A hollow/dashed candle or dot distinguishes this visual-only preview from executed-trade history. In Heikin Ashi mode historical candles remain derived, the current preview is deliberately unsmoothed. When a new interval begins the old preview is discarded rather than saved as a historical trade candle. Formula indicators and volume continue to use only verified source rows. Manual historical scrolling is unchanged.
+
+## v0.9.21
+Restore a minimum 24-hour trading volume of $10,000 using Gamma volume24hr (not lifetime volume). Include the exact boundary, exclude missing or lower volume before requesting order books or trades, and retain the 72-hour expiry filter, ascending expiry sort, unlimited immutable discovery results, and five-second next-page cadence. No early pagination stop on low-volume markets because the pages are ordered by expiry.

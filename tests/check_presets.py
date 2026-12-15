@@ -112,9 +112,9 @@ assert 'id="testStrategy" hidden disabled' in html and 'id="recordFlow" hidden d
 assert all('id="'+k+'"' not in html for k in ('flowSpread','flowDepth','flowTrades','flowDirection'))
 print('ORDER FLOW DEFAULTS CHECK: passed')
 
-from app import flow_market_volume,flow_market_page,flow_scan_page,_FLOW_EXPIRY_SECONDS
+from app import flow_market_volume,flow_market_page,flow_scan_page,_FLOW_EXPIRY_SECONDS,_FLOW_VOLUME_MIN
 from datetime import datetime,timezone
-assert _FLOW_EXPIRY_SECONDS==72*3600 and flow_market_volume({'volumeNum':1000000}) is None
+assert _FLOW_EXPIRY_SECONDS==72*3600 and _FLOW_VOLUME_MIN==10000 and flow_market_volume({'volumeNum':1000000}) is None
 import app as flow_module
 from unittest.mock import patch
 anchor=1800000000
@@ -122,7 +122,7 @@ def mock_market(i,seconds,volume=None):
     m={'id':str(i),'active':True,'closed':False,'conditionId':'0x'+str(i)*64,'question':str(i),'clobTokenIds':[str(i*2-1),str(i*2)],'outcomes':['Yes','No'],'outcomePrices':['0.5','0.5'],'endDate':datetime.fromtimestamp(anchor+seconds,timezone.utc).isoformat()}
     if volume is not None:m['volume24hr']=volume
     return m
-mock_markets=[mock_market(1,1,0),mock_market(2,72*3600),mock_market(3,72*3600+1,10000000),mock_market(4,0,10000000)]
+mock_markets=[mock_market(1,1,10000),mock_market(2,72*3600,10001),mock_market(3,72*3600+1,10000000),mock_market(4,0,10000000),mock_market(5,2,9999.99),mock_market(6,3),mock_market(7,4,0)]
 with patch.object(flow_module,'get',return_value={'markets':mock_markets,'next_cursor':'next'}) as mocked:
     outcomes,cursor,count,invalid=flow_market_page(anchor=anchor)
     assert len(outcomes)==4 and cursor=='next' and count==2 and invalid==0
@@ -135,7 +135,8 @@ with patch.object(flow_module,'flow_market_page',return_value=(outcomes[:2],'',1
     assert result['checked']==2 and result['obi_filtered']==1 and result['candidates']==1
     assert candidate.call_args.args[0][0]['id']=='2'
 assert '72 hours' in html and 'order-flow-page' in (static/'strategies.js').read_text()
-print('72 HOUR SCREEN AND OBI FIRST CHECK: passed')
+assert '$10,000' in html and '$10,000' in (static/'strategies.js').read_text()
+print('72 HOUR AND $10K DAILY VOLUME SCREEN AND OBI FIRST CHECK: passed')
 
 from app import flow_end_date
 assert flow_end_date({'endDate':'2026-12-16T12:00:00Z'})[0]<flow_end_date({'endDate':'2026-12-17T12:00:00Z'})[0]

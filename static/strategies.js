@@ -103,7 +103,7 @@ el('useStrategy').onclick=async()=>{
  const controller=new AbortController();scanController=controller;setBusy(true);
  function summary(prefix,n){return prefix+aggregate.contracts+' contracts / '+aggregate.checked+' outcomes · '+aggregate.candidates+' OBI candidates · '+n+' matching outcomes · '+aggregate.skipped+' unavailable'+(aggregate.invalid_contracts?' · '+aggregate.invalid_contracts+' invalid contracts':'')}
  try{
-   p=settings();stopRecord();snapshotRows.clear();snapshotParams={...p};activateFlow(p);el('strategyResults').replaceChildren();updateSnapshotStatus();show('Searching active markets ending within 72 hours…');
+   p=settings();stopRecord();snapshotRows.clear();snapshotParams={...p};activateFlow(p);el('strategyResults').replaceChildren();updateSnapshotStatus();show('Searching active markets ending within 72 hours · 24h volume ≥ $10,000…');
    let cursor='';const anchor=Math.floor(Date.now()/1000),seen=new Set();
    do{
      if(controller.signal.aborted)break;

@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.20')
+app=FastAPI(title='MarketLab',version='0.9.21')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -844,6 +844,7 @@ def strategy_order_flow(window:int=Query(default=900,ge=60,le=1800),levels:int=Q
         raise HTTPException(502,'Order Flow data temporarily unavailable')
 
 _FLOW_EXPIRY_SECONDS=72*3600
+_FLOW_VOLUME_MIN=10000
 _FLOW_PAGE_SIZE=40
 _flow_page_cache={}
 _flow_page_lock=threading.Lock()
@@ -882,6 +883,7 @@ def flow_market_page(cursor='',anchor=0):
         end_time,end_date=flow_end_date(m)
         if end_time is None or not anchor<end_time<=cutoff:continue
         vol=flow_market_volume(m)
+        if vol is None or vol<_FLOW_VOLUME_MIN:continue
         condition=str(m.get('conditionId') or '')
         try:
             tokens=m.get('clobTokenIds') or [];labels=m.get('outcomes') or []
@@ -893,7 +895,7 @@ def flow_market_page(cursor='',anchor=0):
         except (ValueError,TypeError,IndexError):invalid+=1
     nxt=payload.get('next_cursor') or ''
     if nxt and (not isinstance(nxt,str) or nxt==cursor):raise ValueError('Invalid market pagination cursor')
-    # Follow the API cursor to exhaustion; no result-count or volume cutoff.
+    # Follow the API cursor to exhaustion; never stop early on low volume in expiry order.
     return outcomes,nxt,len(conditions),invalid
 
 def flow_batch_books(outcomes,levels):
@@ -948,7 +950,7 @@ def flow_scan_page(window,levels,threshold,cursor,anchor=0):
                     valid,missing=job.result();rows.extend(valid);skipped+=missing
                 except Exception as exc:
                     skipped+=jobs[job];log.info('ORDER FLOW candidate skipped: %s',safe_upstream_error(exc))
-        result={'rows':rows,'checked':len(outcomes),'contracts':contracts,'invalid_contracts':invalid,'skipped':skipped,'obi_filtered':filtered,'candidates':sum(map(len,grouped.values())),'next_cursor':nxt,'updated':int(time.time()),'expiry_hours':72}
+        result={'rows':rows,'checked':len(outcomes),'contracts':contracts,'invalid_contracts':invalid,'skipped':skipped,'obi_filtered':filtered,'candidates':sum(map(len,grouped.values())),'next_cursor':nxt,'updated':int(time.time()),'expiry_hours':72,'volume_min':_FLOW_VOLUME_MIN}
         _flow_page_cache[key]=(time.monotonic(),result)
         while len(_flow_page_cache)>12:del _flow_page_cache[next(iter(_flow_page_cache))]
         log.info('ORDER FLOW PAGE: contracts=%d checked=%d obi_candidates=%d valid=%d skipped=%d more=%s',contracts,len(outcomes),result['candidates'],len(rows),skipped,bool(nxt))
