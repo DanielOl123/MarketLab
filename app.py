@@ -247,7 +247,6 @@ def top_kraken():
     if not result:raise HTTPException(502,'No ranked Kraken market available')
     return result[0]
 
-@lru_cache(maxsize=4)
 def poly_event_url(m,event=None):
     # Use the actual Gamma event slug, not a guessed title or token ID.
     events=m.get('events') or []
@@ -258,6 +257,7 @@ def poly_event_url(m,event=None):
             return 'https://polymarket.com/event/'+slug
     return None
 
+@lru_cache(maxsize=4)
 def polymarket_ranked(slot):
     import json
     markets=get('https://gamma-api.polymarket.com/markets',{'active':'true','closed':'false','limit':30,'order':'volume24hr','ascending':'false'})

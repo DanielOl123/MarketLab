@@ -176,3 +176,6 @@ assert poly_event_url({'slug':'unverified-market-slug'}) is None
 assert poly_event_url({}, {'slug':'https://evil.example'}) is None
 assert 'id="marketLink"' in html and 'function syncMarketLink()' in js
 print('POLYMARKET EVENT LINK CHECK: passed')
+
+assert hasattr(flow_module.polymarket_ranked,'cache_info') and not hasattr(poly_event_url,'cache_info')
+print('EVENT LINK CACHE REGRESSION CHECK: passed')
