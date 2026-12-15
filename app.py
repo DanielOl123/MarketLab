@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.8')
+app=FastAPI(title='MarketLab',version='0.9.9')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -737,7 +737,7 @@ def flow_book_summary(book,token,condition,levels,now):
 
 def flow_trade_window(condition,window,end):
     # Documented public Data API: taker-only trade side, asset, size, timestamp.
-    start=end-window; items=[];limit=500
+    start=end-window; items=[];limit=1000
     try:
         for i in range(3):
             page=get('https://data-api.polymarket.com/trades',{'market':condition,'takerOnly':'true','start':start,'end':end,'limit':limit,'offset':i*limit})
@@ -823,6 +823,106 @@ def strategy_order_flow(window:int=Query(default=900,ge=60,le=1800),levels:int=Q
     except Exception as exc:
         log.warning('ORDER FLOW scan failed: %s',safe_upstream_error(exc))
         raise HTTPException(502,'Order Flow data temporarily unavailable')
+
+_FLOW_VOLUME_MIN=10000
+_FLOW_PAGE_SIZE=40
+_flow_page_cache={}
+_flow_page_lock=threading.Lock()
+
+def flow_market_volume(m):
+    return finite_price(m.get('volume24hr',m.get('volume_24hr')))
+
+def flow_market_page(cursor=''):
+    import json
+    params={'closed':'false','order':'volume24hr','ascending':'false','limit':_FLOW_PAGE_SIZE}
+    if cursor:params['after_cursor']=cursor
+    payload=get('https://gamma-api.polymarket.com/markets/keyset',params)
+    if not isinstance(payload,dict) or not isinstance(payload.get('markets'),list):raise ValueError('Unexpected market list')
+    markets=payload['markets'];volumes=[flow_market_volume(m) for m in markets]
+    # Fail explicitly if the upstream order cannot support threshold-based early stopping.
+    known=[v for v in volumes if v is not None]
+    if any(b>a for a,b in zip(known,known[1:])):raise ValueError('Market volume ordering changed')
+    outcomes=[];conditions=set();invalid=0
+    for m,vol in zip(markets,volumes):
+        if vol is None or vol<_FLOW_VOLUME_MIN or m.get('active') is not True or m.get('closed') or m.get('acceptingOrders') is False:continue
+        condition=str(m.get('conditionId') or '')
+        try:
+            tokens=m.get('clobTokenIds') or [];labels=m.get('outcomes') or []
+            if isinstance(tokens,str):tokens=json.loads(tokens)
+            if isinstance(labels,str):labels=json.loads(labels)
+            if not re.fullmatch(r'0x[0-9a-fA-F]{64}',condition) or not tokens or len(tokens)!=len(labels) or not all(str(x).isdigit() for x in tokens):raise ValueError('Invalid outcome list')
+            prices=outcome_prices(m);conditions.add(condition)
+            outcomes.extend({'id':str(token),'condition':condition,'label':str(m.get('question','Market'))+' — '+str(labels[i]),'price':prices[i] if i<len(prices) else None,'volume24h':vol,'volume_unit':'USD'} for i,token in enumerate(tokens))
+        except (ValueError,TypeError,IndexError):invalid+=1
+    nxt=payload.get('next_cursor') or ''
+    if nxt and (not isinstance(nxt,str) or nxt==cursor):raise ValueError('Invalid market pagination cursor')
+    # Stop only on a verified descending page crossing the 24h threshold.
+    if any(v is not None and v<_FLOW_VOLUME_MIN for v in volumes):nxt=''
+    return outcomes,nxt,len(conditions),invalid
+
+def flow_batch_books(outcomes,levels):
+    books={};unavailable=0
+    for i in range(0,len(outcomes),80):
+        chunk=outcomes[i:i+80]
+        try:
+            response=requests.post('https://clob.polymarket.com/books',json=[{'token_id':m['id']} for m in chunk],timeout=(4,9),headers={'Accept':'application/json','User-Agent':'MarketLab/0.9'})
+            response.raise_for_status();payload=response.json()
+            if not isinstance(payload,list):raise ValueError('Unexpected batch books response')
+            lookup={str(b.get('asset_id')):b for b in payload if isinstance(b,dict)}
+            for m in chunk:
+                try:books[m['id']]=flow_book_summary(lookup.get(m['id']),m['id'],m['condition'],levels,time.time())
+                except (ValueError,TypeError,KeyError):unavailable+=1
+        except Exception as exc:
+            unavailable+=len(chunk);log.warning('ORDER FLOW batch books: %s',safe_upstream_error(exc))
+    return books,unavailable
+
+def flow_candidate_group(group,window,books,threshold):
+    end=int(time.time());condition=group[0]['condition']
+    items,source=flow_trade_window(condition,window,end)
+    rows=[];missing=0
+    for m in group:
+        try:
+            stats=flow_trade_summary(items,m['id'],end-window,end)
+            depth=books[m['id']];now=time.time()
+            if stats['cvd_ratio'] is None:continue
+            if now-depth['book_time']>120 or abs(depth['book_time']-end)>120:raise ValueError('Book and trade times too far apart')
+            rows.append({**m,**stats,**depth,'time':int(now),'trade_end':end,'trade_source':source})
+        except (ValueError,TypeError,KeyError):missing+=1
+    return rows,missing
+
+def flow_scan_page(window,levels,threshold,cursor):
+    key=(window,levels,threshold,cursor)
+    with _flow_page_lock:
+        cached=_flow_page_cache.get(key)
+        if cached and time.monotonic()-cached[0]<20:return cached[1]
+        outcomes,nxt,contracts,invalid=flow_market_page(cursor)
+        books,skipped=flow_batch_books(outcomes,levels)
+        grouped={};filtered=0
+        for m in outcomes:
+            b=books.get(m['id'])
+            if not b:continue
+            if abs(b['obi'])<threshold or b['obi']==0:filtered+=1;continue
+            grouped.setdefault(m['condition'],[]).append(m)
+        rows=[]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            jobs={pool.submit(flow_candidate_group,g,window,books,threshold):len(g) for g in grouped.values()}
+            for job in as_completed(jobs):
+                try:
+                    valid,missing=job.result();rows.extend(valid);skipped+=missing
+                except Exception as exc:
+                    skipped+=jobs[job];log.info('ORDER FLOW candidate skipped: %s',safe_upstream_error(exc))
+        result={'rows':rows,'checked':len(outcomes),'contracts':contracts,'invalid_contracts':invalid,'skipped':skipped,'obi_filtered':filtered,'candidates':sum(map(len,grouped.values())),'next_cursor':nxt,'updated':int(time.time()),'volume_min':_FLOW_VOLUME_MIN}
+        _flow_page_cache[key]=(time.monotonic(),result)
+        while len(_flow_page_cache)>12:del _flow_page_cache[next(iter(_flow_page_cache))]
+        log.info('ORDER FLOW PAGE: contracts=%d checked=%d obi_candidates=%d valid=%d skipped=%d more=%s',contracts,len(outcomes),result['candidates'],len(rows),skipped,bool(nxt))
+        return result
+
+@app.get('/api/strategies/order-flow-page')
+def strategy_order_flow_page(window:int=Query(default=900,ge=60,le=1800),levels:int=Query(default=5,ge=1,le=20),obi:float=Query(default=.3,ge=0,le=1),cursor:str=Query(default='',max_length=4096)):
+    try:return flow_scan_page(window,levels,obi,cursor)
+    except Exception as exc:
+        log.warning('ORDER FLOW page failed: %s',safe_upstream_error(exc))
+        raise HTTPException(502,'Market scan page unavailable; results may be incomplete')
 
 @app.on_event('startup')
 def public_feed_smoke_test():

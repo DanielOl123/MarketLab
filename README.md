@@ -161,3 +161,6 @@ Simplified strategy workspace: only Use strategy is visible, with four editable 
 
 ## v0.9.8
 Removed manual Refresh and Replay controls and replay runtime. Automatic market refresh remains enabled. Chart header controls appear on their own row above drawing tools; axis zoom controls below the chart are retained. The workspace is permanently docked in the fixed Market, Chart, Watchlist, Indicators order, with optional additional chart windows appended. No panel dragging, floating layout or reset-layout buttons. Old floating preferences are ignored; live drawings, indicators, per-source settings and previously stored replay drawings remain in storage. Replay drawings are no longer displayed. Strategy scanning unchanged.
+
+## v0.9.9
+The strategy scanner covers all active Polymarket contracts meeting $10,000 in 24-hour volume, with no expiry-date filter or top-12 cap. Cursor pagination by descending daily volume, 40 contracts per page; batched order books before CVD, 8 workers for candidate conditions. Partial results and unavailable data counts are explicit; page errors stop the scan rather than claim completion. Volume threshold is fixed, strategy's four editable settings unchanged. Data sampled during the scan, not one simultaneous snapshot. Existing hidden single-market recording remains.

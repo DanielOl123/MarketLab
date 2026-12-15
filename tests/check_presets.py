@@ -111,3 +111,22 @@ assert 'id="flowObi" type="number" min="0" max="100" value="30"' in html and '<o
 assert 'id="testStrategy" hidden disabled' in html and 'id="recordFlow" hidden disabled' in html
 assert all('id="'+k+'"' not in html for k in ('flowSpread','flowDepth','flowTrades','flowDirection'))
 print('ORDER FLOW DEFAULTS CHECK: passed')
+
+from app import flow_market_volume,flow_market_page,flow_scan_page,_FLOW_VOLUME_MIN
+assert _FLOW_VOLUME_MIN==10000 and flow_market_volume({'volume24hr':10000})==10000
+assert flow_market_volume({'volumeNum':1000000}) is None
+import app as flow_module
+from unittest.mock import patch
+mock_markets=[{'id':'a','active':True,'closed':False,'conditionId':'0x'+'1'*64,'question':'A','volume24hr':10000,'clobTokenIds':'["1","2"]','outcomes':'["Yes","No"]','outcomePrices':'["0.5","0.5"]'},{'id':'b','active':True,'closed':False,'conditionId':'0x'+'2'*64,'question':'B','volume24hr':9999,'clobTokenIds':'["3","4"]','outcomes':'["Yes","No"]'}]
+with patch.object(flow_module,'get',return_value={'markets':mock_markets,'next_cursor':'next'}) as mocked:
+    outcomes,cursor,count,invalid=flow_market_page()
+    assert len(outcomes)==2 and cursor=='' and count==1 and invalid==0
+    assert 'end_date_max' not in mocked.call_args.args[1] and 'end_date_min' not in mocked.call_args.args[1]
+with patch.object(flow_module,'get',return_value={'markets':mock_markets[:1],'next_cursor':'next'}):
+    assert flow_market_page()[1]=='next'
+with patch.object(flow_module,'flow_market_page',return_value=(outcomes,'',1,0)),patch.object(flow_module,'flow_batch_books',return_value=({'1':{'obi':.29},'2':{'obi':-.31}},0)),patch.object(flow_module,'flow_candidate_group',return_value=([],0)) as candidate:
+    result=flow_scan_page(901,5,.3,'test-cursor')
+    assert result['checked']==2 and result['obi_filtered']==1 and result['candidates']==1
+    assert candidate.call_args.args[0][0]['id']=='2'
+assert '$10,000' in html and 'order-flow-page' in (static/'strategies.js').read_text()
+print('FULL VOLUME SCREEN AND OBI FIRST CHECK: passed')
