@@ -193,3 +193,6 @@ Remove the volume threshold and the 30-result display/search cap. Use Gamma keys
 
 ## v0.9.18
 Remove the Match score from strategy results and tie-breaking. Keep an immutable discovery snapshot per outcome; subsequent search pages append only previously unseen matches, ordered by scheduled end. Do not refresh, remove or revalidate existing result cards; the next page starts at a five-second target cadence with no overlapping requests, ending when the cursor is exhausted or Stop search is pressed. A new search resets the list. Price next to the result title is the verified bid/ask midpoint at discovery, with timestamp and both bid/ask prices shown. Selected chart and its CVD/OBI panes retain independent live updates. The 72-hour expiry filter and unlimited results remain.
+
+## v0.9.19
+Display the original Polymarket Gamma outcomePrices value for the exact Yes/No outcome, rather than a locally calculated midpoint. The value is captured during discovery and remains unchanged until a new scan. Missing values are displayed as unavailable; bid and ask remain separately visible. The Gamma snapshot can differ from the live website as prices change.

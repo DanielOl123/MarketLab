@@ -191,3 +191,8 @@ assert ' · Match ' not in strategy_js and 'scheduleWatchRefresh' not in strateg
 import inspect
 assert '_flow_watch_cache[key]=(started,result)' in inspect.getsource(flow_watch_snapshots)
 print('SNAPSHOT PRICE AND CACHE CHECK: passed')
+
+assert 'value:row.price' in strategy_js and 'value:(row.bid+row.ask)/2' not in strategy_js
+assert 'Price beside the title is the Polymarket outcome price' in html
+assert all(m['price']==0.5 for m in outcomes)
+print('ORIGINAL POLYMARKET OUTCOME PRICE CHECK: passed')

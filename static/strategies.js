@@ -53,7 +53,7 @@ function endLabel(row){if(!Number.isFinite(row.end_time))return 'End date unavai
 const FLOW_REFRESH_MS=5000;
 let snapshotRows=new Map(),snapshotParams=null;
 function snapshotPrice(row){
- if(Number.isFinite(row.bid)&&Number.isFinite(row.ask)&&row.bid>=0&&row.ask<=1&&row.bid<row.ask)return {value:(row.bid+row.ask)/2,type:'Bid/ask midpoint at discovery'};
+ if(Number.isFinite(row.price)&&row.price>=0&&row.price<=1)return {value:row.price,type:'Polymarket outcome price (Gamma snapshot at discovery)'};
  return null
 }
 function appendSnapshots(target,rows,p,now=Date.now()/1000){
