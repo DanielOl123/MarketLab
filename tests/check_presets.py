@@ -138,3 +138,12 @@ assert flow_end_date({})==(None,None)
 strategy_js=(static/'strategies.js').read_text()
 assert '.sort(endSort)' in strategy_js and 'new AbortController()' in strategy_js and 'controller.signal.aborted' in strategy_js
 print('EXPIRY SORT AND STOP SEARCH CHECK: passed')
+
+from app import flow_indicator_snapshot
+with patch.object(flow_module,'flow_trade_window',return_value=([{'asset':'123','timestamp':int(__import__('time').time()),'size':10,'side':'BUY'}],'test')),patch.object(flow_module,'get',side_effect=ValueError('book unavailable')):
+    snap=flow_indicator_snapshot('123','0x'+'3'*64,900,5)
+    assert snap['cvd_ratio']==1 and snap['obi'] is None and 'obi_error' in snap
+assert all('id="'+k+'"' in html for k in ('flowIndicatorPanes','flowCvdChart','flowObiChart'))
+strategy_js=(static/'strategies.js').read_text()
+assert 'activateFlow(p)' in strategy_js and 'seedFlow(row,p)' in strategy_js and 'order-flow-indicators?' in strategy_js
+print('STRATEGY INDICATOR PANES CHECK: passed')

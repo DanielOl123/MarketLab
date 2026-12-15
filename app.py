@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.10')
+app=FastAPI(title='MarketLab',version='0.9.11')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -938,6 +938,42 @@ def strategy_order_flow_page(window:int=Query(default=900,ge=60,le=1800),levels:
     except Exception as exc:
         log.warning('ORDER FLOW page failed: %s',safe_upstream_error(exc))
         raise HTTPException(502,'Market scan page unavailable; results may be incomplete')
+
+_flow_snapshot_cache=OrderedDict()
+_flow_snapshot_lock=threading.Lock()
+
+def flow_indicator_snapshot(token,condition,window,levels):
+    key=(token,condition,window,levels)
+    with _flow_snapshot_lock:
+        cached=_flow_snapshot_cache.get(key)
+        if cached and time.monotonic()-cached[0]<20:return cached[1]
+        end=int(time.time())
+        row={'id':token,'condition':condition,'time':end,'trade_end':end,'window':window,'levels':levels,'cvd_ratio':None,'obi':None}
+        try:
+            items,source=flow_trade_window(condition,window,end)
+            row.update(flow_trade_summary(items,token,end-window,end))
+            row['trade_source']=source
+            if row['cvd_ratio'] is None:row['cvd_error']='No signed trades in this window'
+        except Exception as exc:
+            row['cvd_error']='Signed trade history unavailable or incomplete'
+            log.info('ORDER FLOW indicator trades: %s',safe_upstream_error(exc))
+        try:
+            book=get('https://clob.polymarket.com/book',{'token_id':token})
+            row.update(flow_book_summary(book,token,condition,levels,time.time()))
+        except Exception as exc:
+            row['obi_error']='Current two-sided order book unavailable'
+            log.info('ORDER FLOW indicator book: %s',safe_upstream_error(exc))
+        row['time']=int(time.time())
+        _flow_snapshot_cache[key]=(time.monotonic(),row)
+        _flow_snapshot_cache.move_to_end(key)
+        while len(_flow_snapshot_cache)>32:_flow_snapshot_cache.popitem(last=False)
+        return row
+
+@app.get('/api/strategies/order-flow-indicators')
+def strategy_flow_indicators(token:str=Query(min_length=1,max_length=100),condition:str=Query(min_length=66,max_length=66),window:int=Query(default=900,ge=60,le=1800),levels:int=Query(default=5,ge=1,le=20)):
+    if not token.isdigit() or not re.fullmatch(r'0x[0-9a-fA-F]{64}',condition):raise HTTPException(400,'Invalid outcome or condition')
+    return flow_indicator_snapshot(token,condition,window,levels)
+
 
 @app.on_event('startup')
 def public_feed_smoke_test():
