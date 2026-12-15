@@ -83,9 +83,10 @@ assert 'id="addInd"' not in html and "$('preset').onchange" in js
 assert 'lastValue()' not in js and 'Last · current price' not in js and 'openLastEditor' not in js
 print('INDICATOR PICKER AND PRICE LINE CHECK: passed')
 
-assert 'id="replayToggle"' in html and 'id="drawTool"' in html
-assert 'rows=session.data.slice(0,session.cursor)' in js and 'if(!replay&&drawingPointer===null&&!document.hidden' in js
-print('DRAWING AND REPLAY UI CHECK: passed')
+assert 'id="drawTool"' in html and 'if(drawingPointer===null&&!document.hidden' in js
+assert all('id="'+k+'"' not in html for k in ('refresh','replayToggle','replayPicker','replayControls','freeLayout','resetLayout'))
+assert 'function updateDrawingControls()' in js and 'function startReplay' not in js and 'function wireWindow' not in js
+print('FIXED LAYOUT AND DRAWING UI CHECK: passed')
 
 assert 'drawingPointer!==null||pointers.size||e.isPrimary===false' in js and 'getCoalescedEvents' in js
 assert 'touch-action:none' in (static/'style.css').read_text()

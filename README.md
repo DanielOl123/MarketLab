@@ -158,3 +158,6 @@ Order Flow strategy workspace: signed taker flow over a configurable window, nor
 
 ## v0.9.7
 Simplified strategy workspace: only Use strategy is visible, with four editable parameters (15-minute CVD window, ±20% normalized CVD threshold, five price levels per side, ±30% OBI threshold). New preference namespace resets these defaults once; subsequent edits persist. Both signals must meet thresholds with the same sign, inclusive. Spread/depth/trade-count are informational, not extra numerical filters; invalid/stale/missing data remain excluded. Testing and manual recording controls are hidden for now; existing samples and implementation retained.
+
+## v0.9.8
+Removed manual Refresh and Replay controls and replay runtime. Automatic market refresh remains enabled. Chart header controls appear on their own row above drawing tools; axis zoom controls below the chart are retained. The workspace is permanently docked in the fixed Market, Chart, Watchlist, Indicators order, with optional additional chart windows appended. No panel dragging, floating layout or reset-layout buttons. Old floating preferences are ignored; live drawings, indicators, per-source settings and previously stored replay drawings remain in storage. Replay drawings are no longer displayed. Strategy scanning unchanged.
