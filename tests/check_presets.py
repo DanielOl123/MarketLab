@@ -157,6 +157,10 @@ with patch.object(flow_module,'flow_batch_books',return_value=({},1)),patch.obje
     watch=flow_watch_snapshots([{'id':'456','condition':'0x'+'4'*64}],900,5)
     assert watch['rows'][0]['cvd_ratio']==1 and watch['rows'][0]['obi'] is None
 strategy_js=(static/'strategies.js').read_text()
-assert 'MAX_FLOW_RESULTS=10' in strategy_js and '.slice(0,MAX_FLOW_RESULTS)' in strategy_js and 'order-flow-watch' in strategy_js and 'closedResults.add' in strategy_js
+assert 'MAX_FLOW_RESULTS=10' in strategy_js and '.slice(0,MAX_FLOW_RESULTS)' in strategy_js and 'order-flow-watch' in strategy_js and 'Close result' not in strategy_js and 'closedResults' not in strategy_js
 assert all('id="'+k+'"' in html for k in ('flowWatchStatus','hideCvdPane','hideObiPane'))
 print('TEN LIVE STRATEGY RESULTS CHECK: passed')
+
+assert 'FLOW_REFRESH_MS=5000' in strategy_js and 'scheduleWatchRefresh(delay=FLOW_REFRESH_MS)' in strategy_js and 'scheduleFlow(ms=FLOW_REFRESH_MS)' in strategy_js
+assert 'Results refresh every 5 seconds' in html
+print('FIVE SECOND STRATEGY REFRESH CHECK: passed')

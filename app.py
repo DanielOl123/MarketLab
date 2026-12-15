@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.12')
+app=FastAPI(title='MarketLab',version='0.9.13')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -946,7 +946,7 @@ def flow_indicator_snapshot(token,condition,window,levels):
     key=(token,condition,window,levels)
     with _flow_snapshot_lock:
         cached=_flow_snapshot_cache.get(key)
-        if cached and time.monotonic()-cached[0]<20:return cached[1]
+        if cached and time.monotonic()-cached[0]<4:return cached[1]
         end=int(time.time())
         row={'id':token,'condition':condition,'time':end,'trade_end':end,'window':window,'levels':levels,'cvd_ratio':None,'obi':None}
         try:
@@ -1015,7 +1015,7 @@ def flow_watch_snapshots(targets,window,levels):
     key=(tuple(sorted((m['id'],m['condition']) for m in targets)),window,levels)
     with _flow_watch_lock:
         cached=_flow_watch_cache.get(key)
-        if cached and time.monotonic()-cached[0]<20:return cached[1]
+        if cached and time.monotonic()-cached[0]<4:return cached[1]
         books,_=flow_batch_books(targets,levels)
         groups={}
         for m in targets:groups.setdefault(m['condition'],[]).append(m)
