@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.15')
+app=FastAPI(title='MarketLab',version='0.9.16')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -964,7 +964,8 @@ def flow_indicator_snapshot(token,condition,window,levels):
     key=(token,condition,window,levels)
     with _flow_snapshot_lock:
         cached=_flow_snapshot_cache.get(key)
-        if cached and time.monotonic()-cached[0]<4:return cached[1]
+        started=time.monotonic()
+        if cached and started-cached[0]<4:return cached[1]
         end=int(time.time())
         row={'id':token,'condition':condition,'time':end,'trade_end':end,'window':window,'levels':levels,'cvd_ratio':None,'obi':None}
         try:
@@ -982,7 +983,7 @@ def flow_indicator_snapshot(token,condition,window,levels):
             row['obi_error']='Current two-sided order book unavailable'
             log.info('ORDER FLOW indicator book: %s',safe_upstream_error(exc))
         row['time']=int(time.time())
-        _flow_snapshot_cache[key]=(time.monotonic(),row)
+        _flow_snapshot_cache[key]=(started,row)
         _flow_snapshot_cache.move_to_end(key)
         while len(_flow_snapshot_cache)>32:_flow_snapshot_cache.popitem(last=False)
         return row
@@ -1033,7 +1034,8 @@ def flow_watch_snapshots(targets,window,levels):
     key=(tuple(sorted((m['id'],m['condition']) for m in targets)),window,levels)
     with _flow_watch_lock:
         cached=_flow_watch_cache.get(key)
-        if cached and time.monotonic()-cached[0]<4:return cached[1]
+        started=time.monotonic()
+        if cached and started-cached[0]<4:return cached[1]
         books,_=flow_batch_books(targets,levels)
         groups={}
         for m in targets:groups.setdefault(m['condition'],[]).append(m)
@@ -1046,8 +1048,9 @@ def flow_watch_snapshots(targets,window,levels):
                     log.info('ORDER FLOW watch group: %s',safe_upstream_error(exc))
                     rows.extend({**m,'time':int(time.time()),'cvd_ratio':None,'obi':None,'cvd_error':'Refresh unavailable','obi_error':'Refresh unavailable'} for m in jobs[job])
         result={'rows':rows,'updated':int(time.time())}
-        _flow_watch_cache[key]=(time.monotonic(),result)
+        _flow_watch_cache[key]=(started,result)
         while len(_flow_watch_cache)>12:_flow_watch_cache.popitem(last=False)
+        log.info('ORDER FLOW LIVE: targets=%d rows=%d elapsed=%.2fs',len(targets),len(rows),time.monotonic()-started)
         return result
 
 @app.post('/api/strategies/order-flow-watch')

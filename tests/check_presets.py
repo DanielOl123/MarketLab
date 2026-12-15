@@ -179,3 +179,9 @@ print('POLYMARKET EVENT LINK CHECK: passed')
 
 assert hasattr(flow_module.polymarket_ranked,'cache_info') and not hasattr(poly_event_url,'cache_info')
 print('EVENT LINK CACHE REGRESSION CHECK: passed')
+
+assert 'watchLastUpdate' in strategy_js and 'watchCycles++' in strategy_js and 'clearTimeout(deadline)' in strategy_js
+assert 'watchTimer===null)scheduleWatchRefresh(0)' in strategy_js
+import inspect
+assert '_flow_watch_cache[key]=(started,result)' in inspect.getsource(flow_watch_snapshots)
+print('CONTINUOUS WATCH AND CACHE AGE CHECK: passed')
