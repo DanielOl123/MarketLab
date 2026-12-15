@@ -149,3 +149,6 @@ Mobile drawing uses unified Pointer Events (touch, pen, mouse), pointer capture,
 
 ## v0.9.4
 Clear drawings immediately removes drawings for the current instrument, timeframe and live/replay mode, without a confirmation dialog.
+
+## v0.9.5
+The indicator catalog contains a single default period per built-in type: EMA 9, SMA 20, and all other unique types. Legacy EMA 20/50/200 and SMA 50/200 definitions remain only for already-selected indicators and their formulas, preserving existing profiles. Periods can still be changed in the indicator editor, and additional variants can be created as custom indicators. Availability filtering remains enabled for all sources.

@@ -90,3 +90,7 @@ print('DRAWING AND REPLAY UI CHECK: passed')
 assert 'drawingPointer!==null||pointers.size||e.isPrimary===false' in js and 'getCoalescedEvents' in js
 assert 'touch-action:none' in (static/'style.css').read_text()
 print('MOBILE DRAWING CHECK: passed')
+
+assert "legacyPeriodVariants=new Set(['ema20','ema50','ema200','sma50','sma200'])" in js
+assert 'if(!isCatalogPreset(k)||!isAvailable(k)' in js
+print('UNIQUE INDICATOR CATALOG CHECK: passed')
