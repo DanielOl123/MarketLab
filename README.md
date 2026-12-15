@@ -164,3 +164,6 @@ Removed manual Refresh and Replay controls and replay runtime. Automatic market 
 
 ## v0.9.9
 The strategy scanner covers all active Polymarket contracts meeting $10,000 in 24-hour volume, with no expiry-date filter or top-12 cap. Cursor pagination by descending daily volume, 40 contracts per page; batched order books before CVD, 8 workers for candidate conditions. Partial results and unavailable data counts are explicit; page errors stop the scan rather than claim completion. Volume threshold is fixed, strategy's four editable settings unchanged. Data sampled during the scan, not one simultaneous snapshot. Existing hidden single-market recording remains.
+
+## v0.9.10
+Order Flow results sort by scheduled market end time ascending, unknown dates last; ties by signal strength then spread. Scheduled end dates are displayed, date-only values are labelled. The $10,000 volume screen remains unchanged and expiry is not a filter. Use strategy switches to Stop search while scanning; aborts the browser request, prevents fetching further pages, retains completed-page results and saves their snapshots. A server batch already executing may finish, but its results are not appended after stopping.

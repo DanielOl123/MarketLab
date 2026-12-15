@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.9')
+app=FastAPI(title='MarketLab',version='0.9.10')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -832,6 +832,20 @@ _flow_page_lock=threading.Lock()
 def flow_market_volume(m):
     return finite_price(m.get('volume24hr',m.get('volume_24hr')))
 
+def flow_end_date(m):
+    # Scheduled Gamma market end, not a guarantee of actual resolution time.
+    for field in ('endDate','endDateIso'):
+        value=m.get(field)
+        if not isinstance(value,str) or not value.strip():continue
+        try:
+            d=datetime.fromisoformat(value.strip().replace('Z','+00:00'))
+            if d.tzinfo is None:
+                from datetime import timezone
+                d=d.replace(tzinfo=timezone.utc)
+            return d.timestamp(),value.strip()
+        except (ValueError,TypeError,OverflowError,OSError):continue
+    return None,None
+
 def flow_market_page(cursor=''):
     import json
     params={'closed':'false','order':'volume24hr','ascending':'false','limit':_FLOW_PAGE_SIZE}
@@ -852,7 +866,8 @@ def flow_market_page(cursor=''):
             if isinstance(labels,str):labels=json.loads(labels)
             if not re.fullmatch(r'0x[0-9a-fA-F]{64}',condition) or not tokens or len(tokens)!=len(labels) or not all(str(x).isdigit() for x in tokens):raise ValueError('Invalid outcome list')
             prices=outcome_prices(m);conditions.add(condition)
-            outcomes.extend({'id':str(token),'condition':condition,'label':str(m.get('question','Market'))+' — '+str(labels[i]),'price':prices[i] if i<len(prices) else None,'volume24h':vol,'volume_unit':'USD'} for i,token in enumerate(tokens))
+            end_time,end_date=flow_end_date(m)
+            outcomes.extend({'id':str(token),'condition':condition,'label':str(m.get('question','Market'))+' — '+str(labels[i]),'price':prices[i] if i<len(prices) else None,'volume24h':vol,'volume_unit':'USD','end_time':end_time,'end_date':end_date} for i,token in enumerate(tokens))
         except (ValueError,TypeError,IndexError):invalid+=1
     nxt=payload.get('next_cursor') or ''
     if nxt and (not isinstance(nxt,str) or nxt==cursor):raise ValueError('Invalid market pagination cursor')

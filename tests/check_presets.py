@@ -130,3 +130,11 @@ with patch.object(flow_module,'flow_market_page',return_value=(outcomes,'',1,0))
     assert candidate.call_args.args[0][0]['id']=='2'
 assert '$10,000' in html and 'order-flow-page' in (static/'strategies.js').read_text()
 print('FULL VOLUME SCREEN AND OBI FIRST CHECK: passed')
+
+from app import flow_end_date
+assert flow_end_date({'endDate':'2026-12-16T12:00:00Z'})[0]<flow_end_date({'endDate':'2026-12-17T12:00:00Z'})[0]
+assert flow_end_date({'endDate':'invalid','endDateIso':'2026-12-16'})[1]=='2026-12-16'
+assert flow_end_date({})==(None,None)
+strategy_js=(static/'strategies.js').read_text()
+assert '.sort(endSort)' in strategy_js and 'new AbortController()' in strategy_js and 'controller.signal.aborted' in strategy_js
+print('EXPIRY SORT AND STOP SEARCH CHECK: passed')
