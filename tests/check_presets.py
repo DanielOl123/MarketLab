@@ -169,3 +169,10 @@ assert 'const full=n>=MAX_FLOW_RESULTS' in strategy_js and "cursor=full?'':" in 
 assert 'if(verifiedFailure(row,p)){watchedRows.delete(id)' in strategy_js
 assert len(FlowWatchRequest(targets=[{'id':str(i),'condition':'0x'+'4'*64} for i in range(30)]).targets)==30
 print('STOP AT THIRTY AND REMOVE INVALID SIGNALS CHECK: passed')
+
+from app import poly_event_url
+assert poly_event_url({'events':[{'slug':'example-event'}]})=='https://polymarket.com/event/example-event'
+assert poly_event_url({'slug':'unverified-market-slug'}) is None
+assert poly_event_url({}, {'slug':'https://evil.example'}) is None
+assert 'id="marketLink"' in html and 'function syncMarketLink()' in js
+print('POLYMARKET EVENT LINK CHECK: passed')

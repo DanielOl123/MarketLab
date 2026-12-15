@@ -179,3 +179,6 @@ Remove the close buttons from individual strategy result cards; keep the ten-res
 
 ## v0.9.14
 Search eligible active contracts by descending 24h volume, stop requesting new pages when 30 matching outcomes have been collected (or the list ends), and display the selected cohort in scheduled expiry order. Monitor only that cohort every five seconds when visible. Remove an outcome when fresh verified CVD or OBI fails its threshold, their signs disagree, or a complete window has zero trades. Temporary missing data is marked unavailable, not interpreted as a failed signal. Do not automatically refill removed results; Use strategy starts a new scan. Watch API supports up to 30 outcomes with bounded concurrency. Actual refresh time depends on upstream response time.
+
+## v0.9.15
+Display an external Polymarket event link immediately below the price in the chart header. Use Gamma event slugs carried through popular/search/strategy results and saved market selections; resolve older saved markets by verified token metadata. Hide the link when the source is different or no verified event slug exists. The link opens the original event in a separate tab; a multi-market event may require choosing its specific submarket there.

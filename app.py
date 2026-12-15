@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.14')
+app=FastAPI(title='MarketLab',version='0.9.15')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -248,6 +248,16 @@ def top_kraken():
     return result[0]
 
 @lru_cache(maxsize=4)
+def poly_event_url(m,event=None):
+    # Use the actual Gamma event slug, not a guessed title or token ID.
+    events=m.get('events') or []
+    candidates=([event] if isinstance(event,dict) else [])+([e for e in events if isinstance(e,dict)] if isinstance(events,list) else [])
+    for e in candidates:
+        slug=e.get('slug')
+        if isinstance(slug,str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,299}',slug):
+            return 'https://polymarket.com/event/'+slug
+    return None
+
 def polymarket_ranked(slot):
     import json
     markets=get('https://gamma-api.polymarket.com/markets',{'active':'true','closed':'false','limit':30,'order':'volume24hr','ascending':'false'})
@@ -265,7 +275,7 @@ def polymarket_ranked(slot):
             indexes=sorted(range(len(outcomes)),key=lambda i:str(outcomes[i]).lower()!='yes')
             results=[{'id':str(tokens[i]),'condition':str(m.get('conditionId') or ''),
                       'label':str(m.get('question','Market'))+' — '+str(outcomes[i]),
-                      'price':prices[i] if i<len(prices) else None,'price_type':'Gamma outcome price',
+                      'price':prices[i] if i<len(prices) else None,'price_type':'Gamma outcome price','market_url':poly_event_url(m),
                       'volume24h':vol,'volume_unit':'USD'} for i in indexes]
             ranked.append((vol,results))
         except (ValueError,TypeError,IndexError):continue
@@ -368,7 +378,7 @@ def poly_search(q:str=Query(min_length=2,max_length=100)):
                 if isinstance(outcomes,str):outcomes=json.loads(outcomes)
                 prices=outcome_prices(m)
                 for i,(token,o) in enumerate(zip(tokens,outcomes)):
-                    out.append({'token':str(token),'condition':m.get('conditionId',''),'label':f"{m.get('question','Market')} — {o}"+(' [Closed]' if m.get('closed') else ''),'closed':bool(m.get('closed')),'price':prices[i] if i<len(prices) else None,'price_type':'Gamma outcome price'})
+                    out.append({'token':str(token),'condition':m.get('conditionId',''),'label':f"{m.get('question','Market')} — {o}"+(' [Closed]' if m.get('closed') else ''),'closed':bool(m.get('closed')),'price':prices[i] if i<len(prices) else None,'price_type':'Gamma outcome price','market_url':poly_event_url(m,event)})
         return sorted(out,key=lambda item:item.get('closed',False))[:100]
     except Exception as e:raise HTTPException(502,str(e))
 
@@ -387,6 +397,14 @@ def poly_market(token,slot):
         if isinstance(ids,str): ids=json.loads(ids)
         if token in list(map(str,ids)): return m
     return {}
+
+@app.get('/api/polymarket/market-link')
+def poly_market_link(token:str=Query(min_length=1,max_length=100)):
+    if not token.isdigit():raise HTTPException(400,'Invalid outcome token')
+    try:return {'market_url':poly_event_url(poly_market(token,int(time.time()//300)))}
+    except Exception as exc:
+        log.info('Polymarket event link: %s',safe_upstream_error(exc))
+        return {'market_url':None}
 
 def parse_poly_points(payload, now, token=None):
     """Parse Data API v2 points or token-filtered executions; preserve real timestamps."""
@@ -867,7 +885,7 @@ def flow_market_page(cursor=''):
             if not re.fullmatch(r'0x[0-9a-fA-F]{64}',condition) or not tokens or len(tokens)!=len(labels) or not all(str(x).isdigit() for x in tokens):raise ValueError('Invalid outcome list')
             prices=outcome_prices(m);conditions.add(condition)
             end_time,end_date=flow_end_date(m)
-            outcomes.extend({'id':str(token),'condition':condition,'label':str(m.get('question','Market'))+' — '+str(labels[i]),'price':prices[i] if i<len(prices) else None,'volume24h':vol,'volume_unit':'USD','end_time':end_time,'end_date':end_date} for i,token in enumerate(tokens))
+            outcomes.extend({'id':str(token),'condition':condition,'label':str(m.get('question','Market'))+' — '+str(labels[i]),'price':prices[i] if i<len(prices) else None,'volume24h':vol,'volume_unit':'USD','end_time':end_time,'end_date':end_date,'market_url':poly_event_url(m)} for i,token in enumerate(tokens))
         except (ValueError,TypeError,IndexError):invalid+=1
     nxt=payload.get('next_cursor') or ''
     if nxt and (not isinstance(nxt,str) or nxt==cursor):raise ValueError('Invalid market pagination cursor')

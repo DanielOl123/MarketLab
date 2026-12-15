@@ -27,3 +27,5 @@
 #flowIndicatorPanes[hidden]{display:none!important}.flow-pane-heading,.flow-pane-title{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.flow-pane-heading{margin-top:12px;padding:8px 0;border-top:1px solid var(--line)}.flow-pane-heading button{font-size:18px;padding:3px 12px}.strategy-indicator{margin-top:9px}.flow-pane-title{padding:5px 0}.flow-current{font-size:18px;font-weight:650;font-variant-numeric:tabular-nums}.strategy-indicator canvas,.embedded .strategy-indicator canvas{height:130px;touch-action:pan-y}.strategy-indicator .muted,#flowIndicatorStatus{margin-top:5px;line-height:1.5}.flow-positive{color:#35c8a4}.flow-negative{color:#ed6575}
 
 .strategy-result .strategy-result-actions{display:flex;align-items:flex-start;justify-content:flex-end;gap:6px;flex:0 0 auto;flex-wrap:wrap}.flow-pane-title button{font-size:18px;padding:3px 10px}.strategy-indicator[hidden]{display:none!important}#flowWatchStatus{margin:5px 0}
+
+.market-link{display:block;width:fit-content;margin:4px 0 7px;color:var(--accent);font-size:13px;text-decoration:underline;text-underline-offset:3px}.market-link[hidden]{display:none!important}
