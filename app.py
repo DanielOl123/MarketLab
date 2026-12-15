@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.11')
+app=FastAPI(title='MarketLab',version='0.9.12')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -973,6 +973,70 @@ def flow_indicator_snapshot(token,condition,window,levels):
 def strategy_flow_indicators(token:str=Query(min_length=1,max_length=100),condition:str=Query(min_length=66,max_length=66),window:int=Query(default=900,ge=60,le=1800),levels:int=Query(default=5,ge=1,le=20)):
     if not token.isdigit() or not re.fullmatch(r'0x[0-9a-fA-F]{64}',condition):raise HTTPException(400,'Invalid outcome or condition')
     return flow_indicator_snapshot(token,condition,window,levels)
+
+
+# Live refresh of at most ten displayed strategy results in one request.
+class FlowWatchTarget(BaseModel):
+    id:str=Field(min_length=1,max_length=100)
+    condition:str=Field(min_length=66,max_length=66)
+
+class FlowWatchRequest(BaseModel):
+    targets:list[FlowWatchTarget]=Field(min_length=1,max_length=10)
+    window:int=Field(default=900,ge=60,le=1800)
+    levels:int=Field(default=5,ge=1,le=20)
+
+_flow_watch_lock=threading.Lock()
+_flow_watch_cache=OrderedDict()
+
+def flow_watch_group(group,window,books):
+    end=int(time.time())
+    condition=group[0]['condition']
+    items=None;source=None
+    try:items,source=flow_trade_window(condition,window,end)
+    except Exception as exc:log.info('ORDER FLOW watch trades: %s',safe_upstream_error(exc))
+    rows=[]
+    for m in group:
+        row={**m,'time':int(time.time()),'trade_end':end,'cvd_ratio':None,'obi':None}
+        if items is not None:
+            try:
+                row.update(flow_trade_summary(items,m['id'],end-window,end))
+                row['trade_source']=source
+                if row['cvd_ratio'] is None:row['cvd_error']='No signed trades in this window'
+            except (ValueError,TypeError,KeyError):row['cvd_error']='Incomplete signed trades'
+        else:row['cvd_error']='Signed trades unavailable'
+        book=books.get(m['id'])
+        if book and abs(book['book_time']-end)<=120 and time.time()-book['book_time']<=120:row.update(book)
+        else:row['obi_error']='Fresh two-sided book unavailable'
+        rows.append(row)
+    return rows
+
+def flow_watch_snapshots(targets,window,levels):
+    targets=list({m['id']:m for m in targets}.values())
+    key=(tuple(sorted((m['id'],m['condition']) for m in targets)),window,levels)
+    with _flow_watch_lock:
+        cached=_flow_watch_cache.get(key)
+        if cached and time.monotonic()-cached[0]<20:return cached[1]
+        books,_=flow_batch_books(targets,levels)
+        groups={}
+        for m in targets:groups.setdefault(m['condition'],[]).append(m)
+        rows=[]
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            jobs={pool.submit(flow_watch_group,g,window,books):g for g in groups.values()}
+            for job in as_completed(jobs):
+                try:rows.extend(job.result())
+                except Exception as exc:
+                    log.info('ORDER FLOW watch group: %s',safe_upstream_error(exc))
+                    rows.extend({**m,'time':int(time.time()),'cvd_ratio':None,'obi':None,'cvd_error':'Refresh unavailable','obi_error':'Refresh unavailable'} for m in jobs[job])
+        result={'rows':rows,'updated':int(time.time())}
+        _flow_watch_cache[key]=(time.monotonic(),result)
+        while len(_flow_watch_cache)>12:_flow_watch_cache.popitem(last=False)
+        return result
+
+@app.post('/api/strategies/order-flow-watch')
+def strategy_flow_watch(req:FlowWatchRequest):
+    targets=[{'id':m.id,'condition':m.condition} for m in req.targets]
+    if any(not m['id'].isdigit() or not re.fullmatch(r'0x[0-9a-fA-F]{64}',m['condition']) for m in targets):raise HTTPException(400,'Invalid outcome or condition')
+    return flow_watch_snapshots(targets,req.window,req.levels)
 
 
 @app.on_event('startup')

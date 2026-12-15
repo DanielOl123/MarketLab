@@ -147,3 +147,16 @@ assert all('id="'+k+'"' in html for k in ('flowIndicatorPanes','flowCvdChart','f
 strategy_js=(static/'strategies.js').read_text()
 assert 'activateFlow(p)' in strategy_js and 'seedFlow(row,p)' in strategy_js and 'order-flow-indicators?' in strategy_js
 print('STRATEGY INDICATOR PANES CHECK: passed')
+
+from app import FlowWatchRequest,flow_watch_snapshots
+from pydantic import ValidationError
+try:FlowWatchRequest(targets=[{'id':str(i),'condition':'0x'+'4'*64} for i in range(11)])
+except ValidationError:pass
+else:raise AssertionError('watch accepts more than ten targets')
+with patch.object(flow_module,'flow_batch_books',return_value=({},1)),patch.object(flow_module,'flow_trade_window',return_value=([{'asset':'456','timestamp':int(__import__('time').time()),'size':10,'side':'BUY'}],'test')):
+    watch=flow_watch_snapshots([{'id':'456','condition':'0x'+'4'*64}],900,5)
+    assert watch['rows'][0]['cvd_ratio']==1 and watch['rows'][0]['obi'] is None
+strategy_js=(static/'strategies.js').read_text()
+assert 'MAX_FLOW_RESULTS=10' in strategy_js and '.slice(0,MAX_FLOW_RESULTS)' in strategy_js and 'order-flow-watch' in strategy_js and 'closedResults.add' in strategy_js
+assert all('id="'+k+'"' in html for k in ('flowWatchStatus','hideCvdPane','hideObiPane'))
+print('TEN LIVE STRATEGY RESULTS CHECK: passed')

@@ -49,7 +49,69 @@ function setBusy(on){busy=on;el('useStrategy').disabled=on&&!scanController;el('
 function openOutcome(row,p){stopRecord();cancelDrawing();saveChartView();if(profileSource!=='polymarket')openSource('polymarket');clearTimeout(searchTimer);++searchId;selected={source:'polymarket',id:String(row.id),condition:String(row.condition),label:String(row.label)};rememberMarket(selected,el('interval').value);el('query').value=selected.label;el('results').hidden=true;loadMarket(true);if(p){activateFlow(p);seedFlow(row,p)}el('chart').scrollIntoView({block:'nearest'})}
 function endSort(a,b){const x=Number.isFinite(a.end_time)?a.end_time:Infinity,y=Number.isFinite(b.end_time)?b.end_time:Infinity;if(x!==y)return x<y?-1:1;return b.signal.score-a.signal.score||a.spread-b.spread||String(a.id).localeCompare(String(b.id))}
 function endLabel(row){if(!Number.isFinite(row.end_time))return 'End date unavailable';const raw=String(row.end_date||'');if(/^\d{4}-\d{2}-\d{2}$/.test(raw))return 'Ends '+raw+' (date only)';return 'Ends '+new Date(row.end_time*1000).toLocaleString()}
-function renderResults(data,p){const out=el('strategyResults');out.replaceChildren();const ranked=data.rows.map(r=>({...r,signal:match(r,p)})).filter(r=>r.signal).sort(endSort);for(const row of ranked){const block=document.createElement('div');block.className='strategy-result';const body=document.createElement('div'),title=document.createElement('strong');title.textContent=row.label;const line=document.createElement('div');line.className='strategy-match';line.textContent=row.signal.side+' · Match '+row.signal.score.toFixed(1)+'/100';const detail=document.createElement('div');detail.className='muted';detail.textContent='CVD '+shares(row.cvd)+' shares ('+signed(row.cvd_ratio)+') · OBI '+signed(row.obi)+' · Bid / ask '+pct(row.bid)+' / '+pct(row.ask)+' · Spread '+(row.spread*100).toFixed(2)+'¢ · Depth '+shares(row.bid_depth)+' / '+shares(row.ask_depth)+' · '+row.trades+' trades · '+new Date(row.time*1000).toLocaleTimeString();const expiry=document.createElement('div');expiry.className='muted';expiry.textContent=endLabel(row);body.append(title,expiry,line,detail);const b=document.createElement('button');b.textContent='Open chart';b.onclick=()=>openOutcome(row,p);block.append(body,b);out.append(block)}if(!ranked.length){const msg=document.createElement('div');msg.className='muted';msg.textContent=data.rows.length?'No outcomes meet these thresholds. Adjust filters or scan again.':'No verified matching outcomes so far.';out.append(msg)}return ranked.length}
+// Ten independent result cards, ordered by scheduled expiry.
+const MAX_FLOW_RESULTS=10;
+let watchedRows=new Map(),watchParams=null,closedResults=new Set(),watchTimer=null,watchRequest=null,watchGeneration=0;
+function watchRank(rows,p,closed=closedResults){return rows.filter(r=>!closed.has(String(r.id))).map(r=>({...r,signal:match(r,p)})).filter(r=>r.signal).sort(endSort).slice(0,MAX_FLOW_RESULTS)}
+function watchSignal(row,p,now=Date.now()/1000){
+ if(!Number.isFinite(row.trade_end)||!Number.isFinite(row.book_time)||now-row.trade_end>120||now-row.book_time>120||row.trade_end>now+5||row.book_time>now+5||row.watchError)return null;
+ return match(row,p)
+}
+function watchOrder(a,b){const x=Number.isFinite(a.end_time)?a.end_time:Infinity,y=Number.isFinite(b.end_time)?b.end_time:Infinity;if(x!==y)return x<y?-1:1;return (b.signal?.score||0)-(a.signal?.score||0)||String(a.id).localeCompare(String(b.id))}
+function drawWatchResults(){
+ const out=el('strategyResults');out.replaceChildren();if(!watchParams)return;
+ const now=Date.now()/1000,ranked=[...watchedRows.values()].map(r=>({...r,signal:watchSignal(r,watchParams,now)})).sort(watchOrder);
+ for(const row of ranked){
+   const block=document.createElement('div');block.className='strategy-result';block.dataset.outcome=String(row.id);
+   const body=document.createElement('div'),title=document.createElement('strong');title.textContent=row.label;
+   const expiry=document.createElement('div');expiry.className='muted';expiry.textContent=endLabel(row);
+   const line=document.createElement('div');line.className=row.signal?'strategy-match':'muted';
+   const freshCvd=!row.watchError&&Number.isFinite(row.cvd_ratio)&&Number.isFinite(row.trade_end)&&now-row.trade_end<=120&&row.trade_end<=now+5;
+   const freshObi=!row.watchError&&Number.isFinite(row.obi)&&Number.isFinite(row.book_time)&&now-row.book_time<=120&&row.book_time<=now+5;
+   line.textContent=row.signal?row.signal.side+' · Match '+row.signal.score.toFixed(1)+'/100':freshCvd&&freshObi?'No longer matches strategy':'Data unavailable / awaiting refresh';
+   const detail=document.createElement('div');detail.className='muted';
+   detail.textContent='CVD '+(freshCvd?signed(row.cvd_ratio):'—')+' · OBI '+(freshObi?signed(row.obi):'—')+' · Bid / ask '+(freshObi?pct(row.bid)+' / '+pct(row.ask):'—')+' · '+(freshCvd?row.trades+' trades':'Trade data unavailable')+' · '+(Number.isFinite(row.time)?new Date(row.time*1000).toLocaleTimeString():'—');
+   body.append(title,expiry,line,detail);
+   const actions=document.createElement('div');actions.className='strategy-result-actions';
+   const open=document.createElement('button');open.textContent='Open chart';open.onclick=()=>openOutcome(row,watchParams);
+   const close=document.createElement('button');close.textContent='×';close.title='Close result';close.setAttribute('aria-label','Close '+row.label);close.onclick=()=>{closedResults.add(String(row.id));watchedRows.delete(String(row.id));drawWatchResults();if(!watchedRows.size)stopWatchRefresh();updateWatchStatus()};
+   actions.append(open,close);block.append(body,actions);out.append(block)
+ }
+ if(!ranked.length){const msg=document.createElement('div');msg.className='muted';msg.textContent=closedResults.size?'No open results. Start a new search to find markets again.':'No verified matching outcomes so far.';out.append(msg)}
+ updateWatchStatus()
+}
+function updateWatchStatus(){el('flowWatchStatus').textContent=watchedRows.size?watchedRows.size+' / '+MAX_FLOW_RESULTS+' open · '+(scanController?'refresh after search':'live refresh every 30 s while visible'):''}
+function renderResults(data,p){
+ watchParams={...p};
+ const ranked=watchRank(data.rows,p);
+ watchedRows=new Map(ranked.map(r=>[String(r.id),r]));
+ drawWatchResults();return ranked.length
+}
+function stopWatchRefresh(){watchGeneration++;if(watchTimer!==null)clearTimeout(watchTimer);watchTimer=null;if(watchRequest){watchRequest.abort();watchRequest=null}}
+function scheduleWatchRefresh(delay=30000){if(watchTimer!==null)clearTimeout(watchTimer);watchTimer=null;if(!watchedRows.size||!watchParams||document.hidden)return;watchTimer=setTimeout(()=>{watchTimer=null;void refreshWatchResults()},delay)}
+async function refreshWatchResults(){
+ if(!watchedRows.size||!watchParams||document.hidden)return;
+ if(scanController||busy){scheduleWatchRefresh(3000);return}
+ if(watchRequest)return;
+ const controller=new AbortController(),generation=watchGeneration,p={...watchParams};watchRequest=controller;
+ const targets=[...watchedRows.values()].map(r=>({id:String(r.id),condition:r.condition}));
+ try{
+   const response=await fetch('/api/strategies/order-flow-watch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({targets,window:p.window,levels:p.levels}),signal:controller.signal});
+   const data=await response.json();if(!response.ok||!Array.isArray(data.rows))throw Error(typeof data.detail==='string'?data.detail:'Live refresh unavailable');
+   if(watchRequest!==controller||generation!==watchGeneration)return;
+   const updates=new Map(data.rows.map(row=>[String(row.id),row]));const samples=[];
+   for(const [id,old] of watchedRows){
+     const row=updates.get(id);
+     if(!row||row.condition!==old.condition){watchedRows.set(id,{...old,watchError:true});continue}
+     const next={...old,...row,watchError:false};watchedRows.set(id,next);
+     if(Number.isFinite(row.cvd_ratio)&&Number.isFinite(row.obi))samples.push(next);
+     seedFlow(next,p)
+   }
+   if(samples.length)saveSamples(samples,p);
+   drawWatchResults()
+ }catch(e){if(watchRequest===controller&&!controller.signal.aborted){for(const [id,row] of watchedRows)watchedRows.set(id,{...row,watchError:true});drawWatchResults();el('flowWatchStatus').textContent=watchedRows.size+' / '+MAX_FLOW_RESULTS+' open · '+e.message+' · retry in 30 s'}}
+ finally{if(watchRequest===controller){watchRequest=null;scheduleWatchRefresh()}}
+}
 function query(p,target){const q=new URLSearchParams({window:String(p.window),levels:String(p.levels)});if(target){q.set('token',target.id);q.set('condition',target.condition)}return '/api/strategies/order-flow?'+q}
 el('strategiesToggle').onclick=()=>{el('strategiesPanel').hidden=!el('strategiesPanel').hidden;el('strategiesToggle').setAttribute('aria-expanded',String(!el('strategiesPanel').hidden))};
 async function fetchScanPage(q,signal){const response=await fetch('/api/strategies/order-flow-page?'+q,{signal});const data=await response.json();if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Scan request failed ('+response.status+')');return data}
@@ -58,9 +120,9 @@ el('useStrategy').onclick=async()=>{
  if(busy)return;
  let aggregate={rows:[],checked:0,contracts:0,skipped:0,obi_filtered:0,candidates:0,invalid_contracts:0},pages=0,p=null;
  const controller=new AbortController();scanController=controller;setBusy(true);
- function summary(prefix,n){return prefix+aggregate.contracts+' contracts / '+aggregate.checked+' outcomes · '+aggregate.candidates+' OBI candidates · '+n+' matches · '+aggregate.skipped+' unavailable'+(aggregate.invalid_contracts?' · '+aggregate.invalid_contracts+' invalid contracts':'')}
+ function summary(prefix,n){return prefix+aggregate.contracts+' contracts / '+aggregate.checked+' outcomes · '+aggregate.candidates+' OBI candidates · '+n+' displayed matches (max 10) · '+aggregate.skipped+' unavailable'+(aggregate.invalid_contracts?' · '+aggregate.invalid_contracts+' invalid contracts':'')}
  try{
-   p=settings();stopRecord();activateFlow(p);el('strategyResults').replaceChildren();show('Scanning all active markets with 24h volume ≥ $10,000…');
+   p=settings();stopRecord();stopWatchRefresh();closedResults.clear();watchedRows.clear();watchParams={...p};activateFlow(p);el('strategyResults').replaceChildren();updateWatchStatus();show('Scanning all active markets with 24h volume ≥ $10,000…');
    let cursor='';const seen=new Set(),results=new Map();
    do{
      if(controller.signal.aborted)break;
@@ -79,7 +141,7 @@ el('useStrategy').onclick=async()=>{
  }catch(e){if(!controller.signal.aborted)show((pages?'Partial scan · '+aggregate.contracts+' contracts · ':'')+e.message,true)}
  finally{
    if(controller.signal.aborted){const n=p?renderResults(aggregate,p):0;if(p&&aggregate.rows.length){saveSamples(aggregate.rows,p);refreshTestMarkets()}show(summary('Stopped · ',n))}
-   scanController=null;setBusy(false);if(flowTarget())scheduleFlow(100)
+   scanController=null;setBusy(false);updateWatchStatus();scheduleWatchRefresh(100);if(flowTarget())scheduleFlow(100)
  }
 };
 async function capture(target){if(recordTarget!==target)return;if(document.hidden){recordTimer=setTimeout(()=>capture(target),30000);return}if(selected?.source!=='polymarket'||selected?.id!==target.id){stopRecord();show('Recording stopped: selected market changed.');return}if(busy){recordTimer=setTimeout(()=>capture(target),30000);return}setBusy(true);try{const data=await api(query(target.p,target));if(recordTarget!==target)return;const saved=saveSamples(data.rows||[],target.p,target.label);refreshTestMarkets();if(!saved){stopRecord();show('Recording stopped: browser storage unavailable.',true);return}if(data.rows?.length){const row={...data.rows[0],label:target.label};renderResults({...data,rows:[row]},target.p);show('Recording '+target.label+' · '+new Date(row.time*1000).toLocaleTimeString()+' · CVD '+signed(row.cvd_ratio)+' · OBI '+signed(row.obi))}else show('Recording: data unavailable for this sample; no synthetic values saved.',true)}catch(e){show('Recording: '+e.message,true)}finally{setBusy(false);if(recordTarget===target)recordTimer=setTimeout(()=>capture(target),30000)}}
@@ -148,7 +210,7 @@ function paintFlow(canvas,history,field,threshold,now){
 }
 function drawFlow(){
  const target=flowTarget(),panel=el('flowIndicatorPanes');
- panel.hidden=!activeFlow||profileSource!=='polymarket';
+ panel.hidden=!activeFlow||profileSource!=='polymarket';el('flowCvdPane').hidden=!!activeFlow?.hideCvd;el('flowObiPane').hidden=!!activeFlow?.hideObi;
  if(panel.hidden)return;
  const p=activeFlow,now=Date.now()/1000;
  el('flowCvdTitle').textContent='CVD ratio · '+p.window/60+' min · ±'+Math.round(p.cvd*100)+'%';
@@ -195,9 +257,11 @@ function syncFlow(force=false){
 function activateFlow(p){if(!validFlow(p))return;activeFlow={window:p.window,levels:p.levels,cvd:p.cvd,obi:p.obi};rawStore('orderFlowActive',activeFlow);syncFlow(true)}
 function seedFlow(row,p){const target=flowTarget();if(!target||target.id!==String(row.id)||target.p.window!==p.window||target.p.levels!==p.levels)return;keepFlowSample(target,row);if(!flowLatest||Number(row.time)>=Number(flowLatest.time)){flowLatest={...row,...cleanPoint(row)};el('flowIndicatorStatus').textContent='Scan observation '+flowClock(row.time)+' · live refresh follows';drawFlow()}}
 el('hideFlowPanes').onclick=()=>{activeFlow=null;rawStore('orderFlowActive',null);syncFlow(true)};
+function hideOneFlow(key){if(!activeFlow)return;activeFlow={...activeFlow,[key]:true};if(activeFlow.hideCvd&&activeFlow.hideObi)activeFlow=null;rawStore('orderFlowActive',activeFlow);syncFlow(true)}
+el('hideCvdPane').onclick=()=>hideOneFlow('hideCvd');el('hideObiPane').onclick=()=>hideOneFlow('hideObi');
 window.addEventListener('marketlab:market',()=>syncFlow());
 window.addEventListener('resize',drawFlow);
-document.addEventListener('visibilitychange',()=>{if(document.hidden){stopFlowRequest()}else syncFlow(true)});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){stopFlowRequest();stopWatchRefresh()}else{syncFlow(true);scheduleWatchRefresh(100)}});
 
 refreshTestMarkets();syncFlow(true);
 })();
