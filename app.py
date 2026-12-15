@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.6')
+app=FastAPI(title='MarketLab',version='0.9.7')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -817,7 +817,7 @@ def flow_collect(window,levels,token='',condition=''):
         return result
 
 @app.get('/api/strategies/order-flow')
-def strategy_order_flow(window:int=Query(default=300,ge=60,le=1800),levels:int=Query(default=5,ge=1,le=20),token:str=Query(default='',max_length=100),condition:str=Query(default='',max_length=66)):
+def strategy_order_flow(window:int=Query(default=900,ge=60,le=1800),levels:int=Query(default=5,ge=1,le=20),token:str=Query(default='',max_length=100),condition:str=Query(default='',max_length=66)):
     if (token or condition) and (not token.isdigit() or not re.fullmatch(r'0x[0-9a-fA-F]{64}',condition)):raise HTTPException(400,'Invalid outcome or condition')
     try:return flow_collect(window,levels,token,condition)
     except Exception as exc:

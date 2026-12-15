@@ -105,3 +105,8 @@ except ValueError:pass
 else:raise AssertionError('stale book accepted')
 assert 'id="useStrategy"' in html and 'id="testStrategy"' in html
 print('ORDER FLOW FORMULA CHECK: passed')
+
+assert 'id="flowObi" type="number" min="0" max="100" value="30"' in html and '<option value="900" selected>15 min</option>' in html
+assert 'id="testStrategy" hidden disabled' in html and 'id="recordFlow" hidden disabled' in html
+assert all('id="'+k+'"' not in html for k in ('flowSpread','flowDepth','flowTrades','flowDirection'))
+print('ORDER FLOW DEFAULTS CHECK: passed')

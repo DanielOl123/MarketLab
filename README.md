@@ -155,3 +155,6 @@ The indicator catalog contains a single default period per built-in type: EMA 9,
 
 ## v0.9.6
 Order Flow strategy workspace: signed taker flow over a configurable window, normalized CVD change, top-N order book imbalance, spread and liquidity filters, rank by minimum absolute aligned CVD/OBI strength. Scan up to 12 high-volume active Polymarket contracts and both outcomes. Missing, stale, truncated or invalid data are excluded. Public read-only APIs only; no real orders. Scan/record snapshots in browser for later long-only paper testing with next observed ask/bid, depth and gap checks, configurable fees. Historical order book data is not backfilled from OHLCV; test results require recorded snapshots. User settings and samples are local; scan is bounded to protect free hosting.
+
+## v0.9.7
+Simplified strategy workspace: only Use strategy is visible, with four editable parameters (15-minute CVD window, ±20% normalized CVD threshold, five price levels per side, ±30% OBI threshold). New preference namespace resets these defaults once; subsequent edits persist. Both signals must meet thresholds with the same sign, inclusive. Spread/depth/trade-count are informational, not extra numerical filters; invalid/stale/missing data remain excluded. Testing and manual recording controls are hidden for now; existing samples and implementation retained.

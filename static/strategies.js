@@ -2,15 +2,15 @@
 // A separate read-only strategy workspace; existing chart settings remain untouched.
 (()=>{
 const el=id=>document.getElementById(id);
-const fields=['flowWindow','flowLevels','flowCvd','flowObi','flowSpread','flowDepth','flowTrades','flowDirection','flowQty','flowFee'];
-const settingsKey='marketlab-strategies-v1-settings',samplesKey='marketlab-strategies-v1-samples';
+const fields=['flowWindow','flowLevels','flowCvd','flowObi'];
+const settingsKey='marketlab-strategies-v2-settings',samplesKey='marketlab-strategies-v1-samples';
 function getLocal(key,def){try{return JSON.parse(localStorage.getItem(key))??def}catch{return def}}
 function putLocal(key,value){localStorage.setItem(key,JSON.stringify(value))}
 const old=getLocal(settingsKey,{});
 for(const k of fields)if(old&&Object.hasOwn(old,k))el(k).value=String(old[k]);
 function settings(){
  const n=(id,min,max,integer=false)=>{const v=Number(el(id).value);if(!el(id).value||!Number.isFinite(v)||v<min||v>max||(integer&&!Number.isInteger(v)))throw Error('Check '+el(id).parentElement.firstChild.textContent);return v};
- const p={window:n('flowWindow',60,1800,true),levels:n('flowLevels',1,20,true),cvd:n('flowCvd',0,100)/100,obi:n('flowObi',0,100)/100,spread:n('flowSpread',.1,100)/100,depth:n('flowDepth',0,1e9),trades:n('flowTrades',1,100000,true),direction:el('flowDirection').value,qty:n('flowQty',1,100000),fee:n('flowFee',0,1000)/10000};
+ const p={window:n('flowWindow',60,1800,true),levels:n('flowLevels',1,20,true),cvd:n('flowCvd',0,100)/100,obi:n('flowObi',0,100)/100,direction:'both',qty:10,fee:0};
  try{putLocal(settingsKey,Object.fromEntries(fields.map(k=>[k,el(k).value])))}catch{}
  return p
 }
@@ -22,7 +22,7 @@ const shares=v=>Number(v).toLocaleString('en-US',{maximumFractionDigits:2});
 const money=v=>Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' USDC';
 function match(row,p,direction=p.direction){
  if(!row||!Number.isFinite(row.cvd_ratio)||!Number.isFinite(row.obi)||!Number.isFinite(row.spread)||!Number.isFinite(row.bid_depth)||!Number.isFinite(row.ask_depth)||!Number.isFinite(row.trades))return null;
- if(row.trades<p.trades||row.spread>p.spread+1e-10||Math.min(row.bid_depth,row.ask_depth)<p.depth)return null;
+ if(row.trades<1||row.spread<=0||Math.min(row.bid_depth,row.ask_depth)<=0)return null;
  const buy=row.cvd_ratio>0&&row.obi>0&&row.cvd_ratio>=p.cvd&&row.obi>=p.obi;
  const sell=row.cvd_ratio<0&&row.obi<0&&row.cvd_ratio<=-p.cvd&&row.obi<=-p.obi;
  if((buy&&direction!=='sell')||(sell&&direction!=='buy'))return {side:buy?'Buy pressure':'Sell pressure',score:Math.min(Math.abs(row.cvd_ratio),Math.abs(row.obi))*100};
