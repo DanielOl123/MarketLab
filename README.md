@@ -196,3 +196,6 @@ Remove the Match score from strategy results and tie-breaking. Keep an immutable
 
 ## v0.9.19
 Display the original Polymarket Gamma outcomePrices value for the exact Yes/No outcome, rather than a locally calculated midpoint. The value is captured during discovery and remains unchanged until a new scan. Missing values are displayed as unavailable; bid and ask remain separately visible. The Gamma snapshot can differ from the live website as prices change.
+
+## v0.9.20
+Polymarket charts keep the actual executed-trade OHLCV rows unchanged, but render an explicitly marked current quote preview at the server's current interval bucket while following the latest data. Its close equals the current midpoint shown in the header, even when trade history is delayed; high/low reflect observed quote samples and any real trades in the same bucket. A hollow/dashed candle or dot distinguishes this visual-only preview from executed-trade history. In Heikin Ashi mode historical candles remain derived, the current preview is deliberately unsmoothed. When a new interval begins the old preview is discarded rather than saved as a historical trade candle. Formula indicators and volume continue to use only verified source rows. Manual historical scrolling is unchanged.

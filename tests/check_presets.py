@@ -196,3 +196,8 @@ assert 'value:row.price' in strategy_js and 'value:(row.bid+row.ask)/2' not in s
 assert 'Price beside the title is the Polymarket outcome price' in html
 assert all(m['price']==0.5 for m in outcomes)
 print('ORIGINAL POLYMARKET OUTCOME PRICE CHECK: passed')
+
+assert 'function nextQuotePreview(' in js and 'function displayQuoteCandle(' in js
+assert 'data=rows;' in js and 'quote_preview:true' in js and 'r.quote_preview?' in js
+assert "'quote_bucket':bucket(quote_time,unit,n)" in inspect.getsource(flow_module.poly)
+print('LIVE QUOTE PREVIEW CHECK: passed')

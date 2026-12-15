@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.19')
+app=FastAPI(title='MarketLab',version='0.9.20')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -618,6 +618,7 @@ def poly(token:str=Query(min_length=1,max_length=100),fidelity:str=Query(default
         for ts,p in sorted(points.items()):grouped[bucket(ts,unit,n)]=row(ts,p,p,p,p,0)
         rows=list(grouped.values())[-5000:]
     quote,quote_type=poly_quote(token,now//5)
+    quote_time=int(time.time()) if quote_type=='midpoint' and quote is not None else None
     trade_time=int(trades[-1][0]) if trades else None
     if quote is None and trades:
         quote,quote_type=trades[-1][1],'last observed trade'
@@ -633,7 +634,7 @@ def poly(token:str=Query(min_length=1,max_length=100),fidelity:str=Query(default
         except Exception:pass
     log.info('Polymarket chart result: %d %s; archive pages=%s trades=%s complete=%s; quote=%s',len(rows),kind,archive.get('pages'),archive.get('trades'),archive.get('complete'),quote_type or 'unavailable')
     return {'rows':rows,'kind':kind,'label':'Polymarket','history_source':source,
-            'volume_unit':'shares' if kind=='poly_ohlcv' else None,'turnover_unit':'USDC' if kind=='poly_ohlcv' else None,'quote':quote,'quote_type':quote_type,'updated':now,'trade_time':trade_time,'archive':archive,'first_trade_time':int(trades[0][0]) if trades else None,'bar_seconds':n*60 if unit=='minute' else n*604800 if unit=='week' else n*2629746,
+            'volume_unit':'shares' if kind=='poly_ohlcv' else None,'turnover_unit':'USDC' if kind=='poly_ohlcv' else None,'quote':quote,'quote_type':quote_type,'quote_time':quote_time,'quote_bucket':bucket(quote_time,unit,n) if quote_time is not None else None,'updated':now,'trade_time':trade_time,'archive':archive,'first_trade_time':int(trades[0][0]) if trades else None,'bar_seconds':n*60 if unit=='minute' else n*604800 if unit=='week' else n*2629746,
             'live':quote_type=='midpoint','quote_available':quote is not None,
             'notice':None if len(rows)>=2 else 'Limited history at this interval; try another timeframe.'}
 
