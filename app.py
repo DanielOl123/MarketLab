@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.13')
+app=FastAPI(title='MarketLab',version='0.9.14')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -975,13 +975,13 @@ def strategy_flow_indicators(token:str=Query(min_length=1,max_length=100),condit
     return flow_indicator_snapshot(token,condition,window,levels)
 
 
-# Live refresh of at most ten displayed strategy results in one request.
+# Live refresh of at most thirty displayed strategy results in one request.
 class FlowWatchTarget(BaseModel):
     id:str=Field(min_length=1,max_length=100)
     condition:str=Field(min_length=66,max_length=66)
 
 class FlowWatchRequest(BaseModel):
-    targets:list[FlowWatchTarget]=Field(min_length=1,max_length=10)
+    targets:list[FlowWatchTarget]=Field(min_length=1,max_length=30)
     window:int=Field(default=900,ge=60,le=1800)
     levels:int=Field(default=5,ge=1,le=20)
 
@@ -1020,7 +1020,7 @@ def flow_watch_snapshots(targets,window,levels):
         groups={}
         for m in targets:groups.setdefault(m['condition'],[]).append(m)
         rows=[]
-        with ThreadPoolExecutor(max_workers=5) as pool:
+        with ThreadPoolExecutor(max_workers=8) as pool:
             jobs={pool.submit(flow_watch_group,g,window,books):g for g in groups.values()}
             for job in as_completed(jobs):
                 try:rows.extend(job.result())

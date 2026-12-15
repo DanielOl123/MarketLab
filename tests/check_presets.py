@@ -150,17 +150,22 @@ print('STRATEGY INDICATOR PANES CHECK: passed')
 
 from app import FlowWatchRequest,flow_watch_snapshots
 from pydantic import ValidationError
-try:FlowWatchRequest(targets=[{'id':str(i),'condition':'0x'+'4'*64} for i in range(11)])
+try:FlowWatchRequest(targets=[{'id':str(i),'condition':'0x'+'4'*64} for i in range(31)])
 except ValidationError:pass
-else:raise AssertionError('watch accepts more than ten targets')
+else:raise AssertionError('watch accepts more than thirty targets')
 with patch.object(flow_module,'flow_batch_books',return_value=({},1)),patch.object(flow_module,'flow_trade_window',return_value=([{'asset':'456','timestamp':int(__import__('time').time()),'size':10,'side':'BUY'}],'test')):
     watch=flow_watch_snapshots([{'id':'456','condition':'0x'+'4'*64}],900,5)
     assert watch['rows'][0]['cvd_ratio']==1 and watch['rows'][0]['obi'] is None
 strategy_js=(static/'strategies.js').read_text()
-assert 'MAX_FLOW_RESULTS=10' in strategy_js and '.slice(0,MAX_FLOW_RESULTS)' in strategy_js and 'order-flow-watch' in strategy_js and 'Close result' not in strategy_js and 'closedResults' not in strategy_js
+assert 'MAX_FLOW_RESULTS=30' in strategy_js and '.slice(0,MAX_FLOW_RESULTS)' in strategy_js and 'order-flow-watch' in strategy_js and 'Close result' not in strategy_js and 'closedResults' not in strategy_js
 assert all('id="'+k+'"' in html for k in ('flowWatchStatus','hideCvdPane','hideObiPane'))
-print('TEN LIVE STRATEGY RESULTS CHECK: passed')
+print('THIRTY LIVE STRATEGY RESULTS CHECK: passed')
 
 assert 'FLOW_REFRESH_MS=5000' in strategy_js and 'scheduleWatchRefresh(delay=FLOW_REFRESH_MS)' in strategy_js and 'scheduleFlow(ms=FLOW_REFRESH_MS)' in strategy_js
 assert 'Results refresh every 5 seconds' in html
 print('FIVE SECOND STRATEGY REFRESH CHECK: passed')
+
+assert 'const full=n>=MAX_FLOW_RESULTS' in strategy_js and "cursor=full?'':" in strategy_js
+assert 'if(verifiedFailure(row,p)){watchedRows.delete(id)' in strategy_js
+assert len(FlowWatchRequest(targets=[{'id':str(i),'condition':'0x'+'4'*64} for i in range(30)]).targets)==30
+print('STOP AT THIRTY AND REMOVE INVALID SIGNALS CHECK: passed')

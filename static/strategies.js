@@ -49,13 +49,22 @@ function setBusy(on){busy=on;el('useStrategy').disabled=on&&!scanController;el('
 function openOutcome(row,p){stopRecord();cancelDrawing();saveChartView();if(profileSource!=='polymarket')openSource('polymarket');clearTimeout(searchTimer);++searchId;selected={source:'polymarket',id:String(row.id),condition:String(row.condition),label:String(row.label)};rememberMarket(selected,el('interval').value);el('query').value=selected.label;el('results').hidden=true;loadMarket(true);if(p){activateFlow(p);seedFlow(row,p)}el('chart').scrollIntoView({block:'nearest'})}
 function endSort(a,b){const x=Number.isFinite(a.end_time)?a.end_time:Infinity,y=Number.isFinite(b.end_time)?b.end_time:Infinity;if(x!==y)return x<y?-1:1;return b.signal.score-a.signal.score||a.spread-b.spread||String(a.id).localeCompare(String(b.id))}
 function endLabel(row){if(!Number.isFinite(row.end_time))return 'End date unavailable';const raw=String(row.end_date||'');if(/^\d{4}-\d{2}-\d{2}$/.test(raw))return 'Ends '+raw+' (date only)';return 'Ends '+new Date(row.end_time*1000).toLocaleString()}
-// Ten independent result cards, ordered by scheduled expiry.
-const MAX_FLOW_RESULTS=10, FLOW_REFRESH_MS=5000;
+// Up to thirty live matching outcomes, ordered by scheduled expiry.
+const MAX_FLOW_RESULTS=30, FLOW_REFRESH_MS=5000;
 let watchedRows=new Map(),watchParams=null,watchTimer=null,watchRequest=null,watchGeneration=0;
 function watchRank(rows,p){return rows.map(r=>({...r,signal:match(r,p)})).filter(r=>r.signal).sort(endSort).slice(0,MAX_FLOW_RESULTS)}
 function watchSignal(row,p,now=Date.now()/1000){
  if(!Number.isFinite(row.trade_end)||!Number.isFinite(row.book_time)||now-row.trade_end>120||now-row.book_time>120||row.trade_end>now+5||row.book_time>now+5||row.watchError)return null;
  return match(row,p)
+}
+function verifiedFailure(row,p,now=Date.now()/1000){
+ const cvdFresh=Number.isFinite(row.trade_end)&&now-row.trade_end<=120&&row.trade_end<=now+5;
+ const obiFresh=Number.isFinite(row.book_time)&&now-row.book_time<=120&&row.book_time<=now+5;
+ const c=cvdFresh&&Number.isFinite(row.cvd_ratio),o=obiFresh&&Number.isFinite(row.obi);
+ if(cvdFresh&&row.trades===0&&row.trade_volume===0)return true;
+ if(c&&(row.cvd_ratio===0||Math.abs(row.cvd_ratio)<p.cvd))return true;
+ if(o&&(row.obi===0||Math.abs(row.obi)<p.obi))return true;
+ return c&&o&&Math.sign(row.cvd_ratio)!==Math.sign(row.obi)
 }
 function watchOrder(a,b){const x=Number.isFinite(a.end_time)?a.end_time:Infinity,y=Number.isFinite(b.end_time)?b.end_time:Infinity;if(x!==y)return x<y?-1:1;return (b.signal?.score||0)-(a.signal?.score||0)||String(a.id).localeCompare(String(b.id))}
 function drawWatchResults(){
@@ -76,10 +85,10 @@ function drawWatchResults(){
    const open=document.createElement('button');open.textContent='Open chart';open.onclick=()=>openOutcome(row,watchParams);
    actions.append(open);block.append(body,actions);out.append(block)
  }
- if(!ranked.length){const msg=document.createElement('div');msg.className='muted';msg.textContent='No verified matching outcomes so far.';out.append(msg)}
+ if(!ranked.length){const msg=document.createElement('div');msg.className='muted';msg.textContent=scanController?'No verified matching outcomes so far.':'No remaining matching outcomes. Press Use strategy to search again.';out.append(msg)}
  updateWatchStatus()
 }
-function updateWatchStatus(){el('flowWatchStatus').textContent=watchedRows.size?watchedRows.size+' / '+MAX_FLOW_RESULTS+' open · '+(scanController?'refresh after search':'live refresh every 5 s while visible'):''}
+function updateWatchStatus(){el('flowWatchStatus').textContent=watchedRows.size?watchedRows.size+' / '+MAX_FLOW_RESULTS+' results · '+(scanController?'searching':'live refresh every 5 s while visible'):(watchParams&&!scanController?'0 / '+MAX_FLOW_RESULTS+' results · Start a new search':'')}
 function renderResults(data,p){
  watchParams={...p};
  const ranked=watchRank(data.rows,p);
@@ -102,7 +111,9 @@ async function refreshWatchResults(){
    for(const [id,old] of watchedRows){
      const row=updates.get(id);
      if(!row||row.condition!==old.condition){watchedRows.set(id,{...old,watchError:true});continue}
-     const next={...old,...row,watchError:false};watchedRows.set(id,next);
+     const next={...old,cvd_ratio:null,obi:null,trade_end:null,book_time:null,trades:null,trade_volume:null,...row,watchError:false};
+     if(verifiedFailure(row,p)){watchedRows.delete(id);seedFlow(next,p,true);continue}
+     watchedRows.set(id,next);
      if(Number.isFinite(row.cvd_ratio)&&Number.isFinite(row.obi))samples.push(next);
      seedFlow(next,p,true)
    }
@@ -119,9 +130,9 @@ el('useStrategy').onclick=async()=>{
  if(busy)return;
  let aggregate={rows:[],checked:0,contracts:0,skipped:0,obi_filtered:0,candidates:0,invalid_contracts:0},pages=0,p=null;
  const controller=new AbortController();scanController=controller;setBusy(true);
- function summary(prefix,n){return prefix+aggregate.contracts+' contracts / '+aggregate.checked+' outcomes · '+aggregate.candidates+' OBI candidates · '+n+' displayed matches (max 10) · '+aggregate.skipped+' unavailable'+(aggregate.invalid_contracts?' · '+aggregate.invalid_contracts+' invalid contracts':'')}
+ function summary(prefix,n){return prefix+aggregate.contracts+' contracts / '+aggregate.checked+' outcomes · '+aggregate.candidates+' OBI candidates · '+n+' displayed matches (max 30) · '+aggregate.skipped+' unavailable'+(aggregate.invalid_contracts?' · '+aggregate.invalid_contracts+' invalid contracts':'')}
  try{
-   p=settings();stopRecord();stopWatchRefresh();watchedRows.clear();watchParams={...p};activateFlow(p);el('strategyResults').replaceChildren();updateWatchStatus();show('Scanning all active markets with 24h volume ≥ $10,000…');
+   p=settings();stopRecord();stopWatchRefresh();watchedRows.clear();watchParams={...p};activateFlow(p);el('strategyResults').replaceChildren();updateWatchStatus();show('Searching for 30 matches · 24h volume ≥ $10,000…');
    let cursor='';const seen=new Set(),results=new Map();
    do{
      if(controller.signal.aborted)break;
@@ -133,13 +144,15 @@ el('useStrategy').onclick=async()=>{
      aggregate.rows=[...results.values()];
      for(const k of ['checked','contracts','skipped','obi_filtered','candidates','invalid_contracts'])aggregate[k]+=Number(data[k])||0;
      aggregate.updated=data.updated;pages++;
-     const n=renderResults(aggregate,p);show(summary(data.next_cursor?'Scanning · ':'Complete · ',n));
-     cursor=data.next_cursor||'';if(cursor){if(seen.has(cursor))throw Error('Repeated market cursor');seen.add(cursor)}
+     const n=renderResults(aggregate,p);
+     const full=n>=MAX_FLOW_RESULTS;
+     show(summary(full?'30 matches found · Search complete · ':data.next_cursor?'Scanning · ':'Complete · ',n));
+     cursor=full?'':(data.next_cursor||'');if(cursor){if(seen.has(cursor))throw Error('Repeated market cursor');seen.add(cursor)}
    }while(cursor);
-   if(!controller.signal.aborted){const saved=saveSamples(aggregate.rows,p);refreshTestMarkets();show(el('strategyStatus').textContent+' · '+new Date(aggregate.updated*1000).toLocaleTimeString()+(saved?'':' · storage unavailable'))}
+   if(!controller.signal.aborted){const saved=saveSamples([...watchedRows.values()],p);refreshTestMarkets();show(el('strategyStatus').textContent+' · '+new Date(aggregate.updated*1000).toLocaleTimeString()+(saved?'':' · storage unavailable'))}
  }catch(e){if(!controller.signal.aborted)show((pages?'Partial scan · '+aggregate.contracts+' contracts · ':'')+e.message,true)}
  finally{
-   if(controller.signal.aborted){const n=p?renderResults(aggregate,p):0;if(p&&aggregate.rows.length){saveSamples(aggregate.rows,p);refreshTestMarkets()}show(summary('Stopped · ',n))}
+   if(controller.signal.aborted){const n=p?renderResults(aggregate,p):0;if(p&&aggregate.rows.length){saveSamples([...watchedRows.values()],p);refreshTestMarkets()}show(summary('Stopped · ',n))}
    scanController=null;setBusy(false);updateWatchStatus();scheduleWatchRefresh(100);if(flowTarget())scheduleFlow(100)
  }
 };
