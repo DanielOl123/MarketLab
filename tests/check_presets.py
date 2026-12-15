@@ -94,3 +94,14 @@ print('MOBILE DRAWING CHECK: passed')
 assert "legacyPeriodVariants=new Set(['ema20','ema50','ema200','sma50','sma200'])" in js
 assert 'if(!isCatalogPreset(k)||!isAvailable(k)' in js
 print('UNIQUE INDICATOR CATALOG CHECK: passed')
+
+from app import flow_trade_summary,flow_book_summary
+flow=flow_trade_summary([{'asset':'1','timestamp':100,'size':30,'side':'BUY'},{'asset':'1','timestamp':101,'size':10,'side':'SELL'},{'asset':'2','timestamp':101,'size':999,'side':'BUY'}],'1',90,110)
+assert flow['cvd']==20 and flow['cvd_ratio']==.5 and flow['trades']==2
+bk=flow_book_summary({'asset_id':'1','market':'abc','timestamp':'100','bids':[{'price':'.4','size':'300'},{'price':'.39','size':'100'}],'asks':[{'price':'.42','size':'100'}]},'1','abc',1,101)
+assert abs(bk['obi']-.5)<1e-10 and abs(bk['spread']-.02)<1e-10
+try:flow_book_summary({'asset_id':'1','market':'abc','timestamp':'100','bids':[{'price':'.4','size':'300'}],'asks':[{'price':'.42','size':'100'}]},'1','abc',1,1000)
+except ValueError:pass
+else:raise AssertionError('stale book accepted')
+assert 'id="useStrategy"' in html and 'id="testStrategy"' in html
+print('ORDER FLOW FORMULA CHECK: passed')

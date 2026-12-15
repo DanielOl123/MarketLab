@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.5')
+app=FastAPI(title='MarketLab',version='0.9.6')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -690,6 +690,140 @@ def indicator_scan(req:IndicatorScan):
         return {'available':available,'indicators':values}
     except (ValueError,TypeError,KeyError,OverflowError) as exc:raise HTTPException(400,str(exc))
 
+# Read-only Order Flow scanner. No order placement or credentials.
+from concurrent.futures import ThreadPoolExecutor, as_completed
+_flow_lock=threading.Lock()
+_flow_cache={}
+_FLOW_CONDITIONS=12
+
+def flow_timestamp(value):
+    try:
+        try:ts=float(value)
+        except (ValueError,TypeError):ts=datetime.fromisoformat(str(value).replace('Z','+00:00')).timestamp()
+        if ts>1e12:ts/=1000
+        return ts if math.isfinite(ts) and ts>0 else None
+    except (ValueError,TypeError,OverflowError):return None
+
+def flow_trade_summary(items,token,start,end):
+    buy=sell=0.; count=0
+    for item in items:
+        if str(item.get('asset') or item.get('token_id'))!=token:continue
+        ts=flow_timestamp(item.get('timestamp'))
+        if ts is None:raise ValueError('Missing trade timestamp')
+        if not start<=ts<=end:continue
+        size=finite_price(item.get('size'));side=str(item.get('side') or '').upper()
+        if size is None or size<=0 or side not in ('BUY','SELL'):raise ValueError('Incomplete taker trade size or side')
+        if side=='BUY':buy+=size
+        else:sell+=size
+        count+=1
+    total=buy+sell
+    return {'buy':buy,'sell':sell,'cvd':buy-sell,'cvd_ratio':(buy-sell)/total if total else None,'trades':count,'trade_volume':total}
+
+def flow_book_summary(book,token,condition,levels,now):
+    if not isinstance(book,dict) or str(book.get('asset_id'))!=token or str(book.get('market','')).lower()!=condition.lower():raise ValueError('Unexpected order book identity')
+    def side(name,reverse):
+        rows={}
+        for entry in book.get(name,[]):
+            p=finite_price(entry.get('price'),1);s=finite_price(entry.get('size'))
+            if p is None or s is None:raise ValueError('Invalid order book level')
+            if s>0:rows[p]=rows.get(p,0)+s
+        return sorted(rows.items(),reverse=reverse)[:levels]
+    bids,asks=side('bids',True),side('asks',False)
+    if not bids or not asks or bids[0][0]>=asks[0][0]:raise ValueError('Missing or crossed two-sided book')
+    b=sum(x[1] for x in bids);s=sum(x[1] for x in asks)
+    stamp=flow_timestamp(book.get('timestamp'))
+    if stamp is None or stamp>now+5 or now-stamp>120:raise ValueError('Stale or undated order book')
+    return {'bid':bids[0][0],'ask':asks[0][0],'bid_size':bids[0][1],'ask_size':asks[0][1],'bid_depth':b,'ask_depth':s,'obi':(b-s)/(b+s),'spread':asks[0][0]-bids[0][0],'book_time':stamp}
+
+def flow_trade_window(condition,window,end):
+    # Documented public Data API: taker-only trade side, asset, size, timestamp.
+    start=end-window; items=[];limit=500
+    try:
+        for i in range(3):
+            page=get('https://data-api.polymarket.com/trades',{'market':condition,'takerOnly':'true','start':start,'end':end,'limit':limit,'offset':i*limit})
+            if not isinstance(page,list):raise ValueError('Unexpected Data API trade response')
+            if any(str(x.get('conditionId','')).lower()!=condition.lower() for x in page):raise ValueError('Unexpected trade market')
+            items.extend(page)
+            if len(page)<limit:return items,'Data API taker trades'
+        raise ValueError('Trade window exceeds free scan limit')
+    except Exception as first:
+        # Existing v2 feed uses cursor pagination. Do not treat a truncated window as complete.
+        items=[];cursor=None;seen=set()
+        for i in range(3):
+            params={'condition':condition,'limit':500,'taker_only':'true'}
+            if cursor:params['cursor']=cursor
+            page=get('https://data-api.polymarket.com/v2/trades',params)
+            raw=page.get('data') if isinstance(page,dict) else None
+            if not isinstance(raw,list):raise ValueError('Unexpected v2 trade response') from first
+            stamps=[flow_timestamp(x.get('timestamp')) for x in raw]
+            if any(x is None for x in stamps):raise ValueError('Undated trade feed')
+            for item in raw:
+                identity=item.get('sequence_id')
+                if identity is None:identity=item.get('id')
+                if identity is not None:
+                    k=str(identity)
+                    if k in seen:continue
+                    seen.add(k)
+                items.append(item)
+            nxt=next_cursor(page)
+            if not nxt or (stamps and min(stamps)<start):return items,'Data API v2 taker trades'
+            if nxt==cursor:break
+            cursor=nxt
+        raise ValueError('Trade window exceeds free scan limit') from first
+
+def flow_condition(group,window,levels):
+    condition=group[0]['condition'];end=int(time.time())
+    items,source=flow_trade_window(condition,window,end)
+    rows=[];skipped=0
+    for m in group:
+        try:
+            token=m['id'];stats=flow_trade_summary(items,token,end-window,end)
+            if stats['cvd_ratio'] is None:raise ValueError('No signed trades in window')
+            book=get('https://clob.polymarket.com/book',{'token_id':token})
+            now=time.time();depth=flow_book_summary(book,token,condition,levels,now)
+            if now-end>45:raise ValueError('Trade and book observations too far apart')
+            rows.append({**m,**stats,**depth,'time':int(now),'trade_end':end,'trade_source':source})
+        except Exception as exc:
+            skipped+=1
+            log.info('ORDER FLOW token skipped: %s',safe_upstream_error(exc))
+    return rows,skipped
+
+def flow_collect(window,levels,token='',condition=''):
+    # One shared cached scan at a time, bounded upstream concurrency and requests.
+    key=(window,levels,token,condition)
+    with _flow_lock:
+        cached=_flow_cache.get(key)
+        if cached and time.monotonic()-cached[0]<25:return cached[1]
+        if token:
+            groups=[[{'id':token,'condition':condition,'label':'Selected outcome'}]]
+        else:
+            grouped={}
+            for m in polymarket_ranked(int(time.time()//30)):
+                if not str(m.get('id','')).isdigit() or not re.fullmatch(r'0x[0-9a-fA-F]{64}',m.get('condition','')):continue
+                grouped.setdefault(m['condition'],[]).append(m)
+            groups=list(grouped.values())[:_FLOW_CONDITIONS]
+        rows=[];skipped=0
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            jobs={pool.submit(flow_condition,g,window,levels):len(g) for g in groups}
+            for job in as_completed(jobs):
+                try:
+                    valid,missing=job.result();rows.extend(valid);skipped+=missing
+                except Exception as exc:
+                    skipped+=jobs[job];log.info('ORDER FLOW condition skipped: %s',safe_upstream_error(exc))
+        result={'rows':rows,'checked':sum(map(len,groups)),'skipped':skipped,'window':window,'levels':levels,'updated':int(time.time())}
+        _flow_cache[key]=(time.monotonic(),result)
+        while len(_flow_cache)>12:del _flow_cache[next(iter(_flow_cache))]
+        log.info('ORDER FLOW CHECK: checked=%d valid=%d skipped=%d',result['checked'],len(rows),skipped)
+        return result
+
+@app.get('/api/strategies/order-flow')
+def strategy_order_flow(window:int=Query(default=300,ge=60,le=1800),levels:int=Query(default=5,ge=1,le=20),token:str=Query(default='',max_length=100),condition:str=Query(default='',max_length=66)):
+    if (token or condition) and (not token.isdigit() or not re.fullmatch(r'0x[0-9a-fA-F]{64}',condition)):raise HTTPException(400,'Invalid outcome or condition')
+    try:return flow_collect(window,levels,token,condition)
+    except Exception as exc:
+        log.warning('ORDER FLOW scan failed: %s',safe_upstream_error(exc))
+        raise HTTPException(502,'Order Flow data temporarily unavailable')
+
 @app.on_event('startup')
 def public_feed_smoke_test():
     if os.getenv('MARKETLAB_PUBLIC')!='1':return
@@ -716,6 +850,11 @@ def public_feed_smoke_test():
                 log.info('FEED CHECK Polymarket active market 1h: %d real observations; %s; quote=%s',len(result['rows']),result['history_source'],result['quote_type'])
                 if len(result['rows'])>=2:break
         except Exception as exc:log.warning('FEED CHECK Polymarket active market failed: %s',safe_upstream_error(exc))
+        try:
+            candidates=polymarket_ranked(int(time.time()//30))
+            if candidates:
+                m=candidates[0];flow_collect(300,5,m['id'],m['condition'])
+        except Exception as exc:log.warning('ORDER FLOW smoke failed: %s',safe_upstream_error(exc))
     threading.Thread(target=check,daemon=True,name='public-feed-check').start()
 
 app.mount('/',StaticFiles(directory=Path(__file__).parent/'static',html=True),name='static')

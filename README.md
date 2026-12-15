@@ -152,3 +152,6 @@ Clear drawings immediately removes drawings for the current instrument, timefram
 
 ## v0.9.5
 The indicator catalog contains a single default period per built-in type: EMA 9, SMA 20, and all other unique types. Legacy EMA 20/50/200 and SMA 50/200 definitions remain only for already-selected indicators and their formulas, preserving existing profiles. Periods can still be changed in the indicator editor, and additional variants can be created as custom indicators. Availability filtering remains enabled for all sources.
+
+## v0.9.6
+Order Flow strategy workspace: signed taker flow over a configurable window, normalized CVD change, top-N order book imbalance, spread and liquidity filters, rank by minimum absolute aligned CVD/OBI strength. Scan up to 12 high-volume active Polymarket contracts and both outcomes. Missing, stale, truncated or invalid data are excluded. Public read-only APIs only; no real orders. Scan/record snapshots in browser for later long-only paper testing with next observed ask/bid, depth and gap checks, configurable fees. Historical order book data is not backfilled from OHLCV; test results require recorded snapshots. User settings and samples are local; scan is bounded to protect free hosting.
