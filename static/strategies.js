@@ -25,7 +25,7 @@ function match(row,p,direction=p.direction){
  if(row.trades<1||row.spread<=0||Math.min(row.bid_depth,row.ask_depth)<=0)return null;
  const buy=row.cvd_ratio>0&&row.obi>0&&row.cvd_ratio>=p.cvd&&row.obi>=p.obi;
  const sell=row.cvd_ratio<0&&row.obi<0&&row.cvd_ratio<=-p.cvd&&row.obi<=-p.obi;
- if((buy&&direction!=='sell')||(sell&&direction!=='buy'))return {side:buy?'Buy pressure':'Sell pressure',score:Math.min(Math.abs(row.cvd_ratio),Math.abs(row.obi))*100};
+ if((buy&&direction!=='sell')||(sell&&direction!=='buy'))return {side:buy?'Buy pressure':'Sell pressure'};
  return null
 }
 function sampleKey(r,p){return JSON.stringify([r.id,p.window,p.levels])}
@@ -47,102 +47,51 @@ let busy=false,recordTimer=null,recordTarget=null,scanController=null;
 function stopRecord(){if(recordTimer!==null)clearTimeout(recordTimer);recordTimer=null;recordTarget=null;el('recordFlow').textContent='Record selected market'}
 function setBusy(on){busy=on;el('useStrategy').disabled=on&&!scanController;el('useStrategy').textContent=scanController?'Stop search':'Use strategy';el('runFlowTest').disabled=on||!el('flowTestMarket').options.length}
 function openOutcome(row,p){stopRecord();cancelDrawing();saveChartView();if(profileSource!=='polymarket')openSource('polymarket');clearTimeout(searchTimer);++searchId;selected={source:'polymarket',id:String(row.id),condition:String(row.condition),label:String(row.label),market_url:row.market_url};rememberMarket(selected,el('interval').value);el('query').value=selected.label;el('results').hidden=true;loadMarket(true);if(p){activateFlow(p);seedFlow(row,p)}el('chart').scrollIntoView({block:'nearest'})}
-function endSort(a,b){const x=Number.isFinite(a.end_time)?a.end_time:Infinity,y=Number.isFinite(b.end_time)?b.end_time:Infinity;if(x!==y)return x<y?-1:1;return b.signal.score-a.signal.score||a.spread-b.spread||String(a.id).localeCompare(String(b.id))}
+function endSort(a,b){const x=Number.isFinite(a.end_time)?a.end_time:Infinity,y=Number.isFinite(b.end_time)?b.end_time:Infinity;if(x!==y)return x<y?-1:1;return String(a.id).localeCompare(String(b.id))}
 function endLabel(row){if(!Number.isFinite(row.end_time))return 'End date unavailable';const raw=String(row.end_date||'');if(/^\d{4}-\d{2}-\d{2}$/.test(raw))return 'Ends '+raw+' (date only)';return 'Ends '+new Date(row.end_time*1000).toLocaleString()}
-// All matching outcomes, ordered by scheduled expiry.
-const FLOW_WATCH_BATCH=30, FLOW_REFRESH_MS=5000;
-let watchedRows=new Map(),watchParams=null,watchTimer=null,watchRequest=null,watchGeneration=0,watchLastUpdate=0,watchCycles=0,watchRetryAt=0;
-function watchRank(rows,p,now=Date.now()/1000){return rows.filter(r=>Number.isFinite(r.end_time)&&r.end_time>now&&r.end_time<=now+72*3600).map(r=>({...r,signal:match(r,p)})).filter(r=>r.signal).sort(endSort)}
-function watchSignal(row,p,now=Date.now()/1000){
- if(!Number.isFinite(row.trade_end)||!Number.isFinite(row.book_time)||now-row.trade_end>120||now-row.book_time>120||row.trade_end>now+5||row.book_time>now+5||row.watchError)return null;
- return match(row,p)
+// Search results are immutable observations. Only subsequent pages are requested.
+const FLOW_REFRESH_MS=5000;
+let snapshotRows=new Map(),snapshotParams=null;
+function snapshotPrice(row){
+ if(Number.isFinite(row.bid)&&Number.isFinite(row.ask)&&row.bid>=0&&row.ask<=1&&row.bid<row.ask)return {value:(row.bid+row.ask)/2,type:'Bid/ask midpoint at discovery'};
+ return null
 }
-function verifiedFailure(row,p,now=Date.now()/1000){
- const cvdFresh=Number.isFinite(row.trade_end)&&now-row.trade_end<=120&&row.trade_end<=now+5;
- const obiFresh=Number.isFinite(row.book_time)&&now-row.book_time<=120&&row.book_time<=now+5;
- const c=cvdFresh&&Number.isFinite(row.cvd_ratio),o=obiFresh&&Number.isFinite(row.obi);
- if(cvdFresh&&row.trades===0&&row.trade_volume===0)return true;
- if(c&&(row.cvd_ratio===0||Math.abs(row.cvd_ratio)<p.cvd))return true;
- if(o&&(row.obi===0||Math.abs(row.obi)<p.obi))return true;
- return c&&o&&Math.sign(row.cvd_ratio)!==Math.sign(row.obi)
+function appendSnapshots(target,rows,p,now=Date.now()/1000){
+ for(const row of rows){
+   const id=String(row.id);
+   if(target.has(id)||!Number.isFinite(row.end_time)||row.end_time<=now||row.end_time>now+72*3600)continue;
+   const signal=match(row,p);
+   if(signal)target.set(id,{...row,signal});
+ }
+ return target.size
 }
-function watchOrder(a,b){const x=Number.isFinite(a.end_time)?a.end_time:Infinity,y=Number.isFinite(b.end_time)?b.end_time:Infinity;if(x!==y)return x<y?-1:1;return (b.signal?.score||0)-(a.signal?.score||0)||String(a.id).localeCompare(String(b.id))}
-function drawWatchResults(){
- const out=el('strategyResults');out.replaceChildren();if(!watchParams)return;
- const now=Date.now()/1000,ranked=[...watchedRows.values()].map(r=>({...r,signal:watchSignal(r,watchParams,now)})).sort(watchOrder);
+function drawSnapshots(){
+ const out=el('strategyResults');out.replaceChildren();if(!snapshotParams)return;
+ const ranked=[...snapshotRows.values()].sort(endSort);
  for(const row of ranked){
    const block=document.createElement('div');block.className='strategy-result';block.dataset.outcome=String(row.id);
-   const body=document.createElement('div'),title=document.createElement('strong');title.textContent=row.label;
+   const body=document.createElement('div'),heading=document.createElement('div');heading.className='strategy-result-heading';
+   const title=document.createElement('strong');title.textContent=row.label;
+   const price=document.createElement('strong');price.className='strategy-result-price';
+   const quote=snapshotPrice(row);price.textContent=quote?pct(quote.value):'—';price.title=quote?quote.type:'Price unavailable';
+   heading.append(title,price);
    const expiry=document.createElement('div');expiry.className='muted';expiry.textContent=endLabel(row);
-   const line=document.createElement('div');line.className=row.signal?'strategy-match':'muted';
-   const freshCvd=!row.watchError&&Number.isFinite(row.cvd_ratio)&&Number.isFinite(row.trade_end)&&now-row.trade_end<=120&&row.trade_end<=now+5;
-   const freshObi=!row.watchError&&Number.isFinite(row.obi)&&Number.isFinite(row.book_time)&&now-row.book_time<=120&&row.book_time<=now+5;
-   line.textContent=row.signal?row.signal.side+' · Match '+row.signal.score.toFixed(1)+'/100':freshCvd&&freshObi?'No longer matches strategy':'Data unavailable / awaiting refresh';
+   const line=document.createElement('div');line.className=row.signal.side==='Buy pressure'?'strategy-buy':'strategy-sell';line.textContent=row.signal.side;
    const detail=document.createElement('div');detail.className='muted';
-   detail.textContent='CVD '+(freshCvd?signed(row.cvd_ratio):'—')+' · OBI '+(freshObi?signed(row.obi):'—')+' · Bid / ask '+(freshObi?pct(row.bid)+' / '+pct(row.ask):'—')+' · '+(freshCvd?row.trades+' trades':'Trade data unavailable')+' · '+(Number.isFinite(row.time)?new Date(row.time*1000).toLocaleTimeString():'—');
-   body.append(title,expiry,line,detail);
+   detail.textContent='CVD '+signed(row.cvd_ratio)+' · OBI '+signed(row.obi)+' · Bid / ask '+pct(row.bid)+' / '+pct(row.ask)+' · '+row.trades+(row.trades===1?' trade':' trades')+' · Found '+(Number.isFinite(row.time)?new Date(row.time*1000).toLocaleTimeString():'—');
+   body.append(heading,expiry,line,detail);
    const actions=document.createElement('div');actions.className='strategy-result-actions';
-   const open=document.createElement('button');open.textContent='Open chart';open.onclick=()=>openOutcome(row,watchParams);
+   const open=document.createElement('button');open.textContent='Open chart';open.onclick=()=>openOutcome(row,snapshotParams);
    actions.append(open);block.append(body,actions);out.append(block)
  }
- if(!ranked.length){const msg=document.createElement('div');msg.className='muted';msg.textContent=scanController?'No verified matching outcomes so far.':'No remaining matching outcomes. Press Use strategy to search again.';out.append(msg)}
- updateWatchStatus()
+ if(!ranked.length){const msg=document.createElement('div');msg.className='muted';msg.textContent=scanController?'No verified matching outcomes so far.':'No matching outcomes found.';out.append(msg)}
+ updateSnapshotStatus()
 }
-function updateWatchStatus(){el('flowWatchStatus').textContent=watchedRows.size?watchedRows.size+' results · '+(scanController?'searching':(document.hidden?'paused while tab hidden':'live · every 5 s when data available')+(watchLastUpdate?' · Last check '+new Date(watchLastUpdate*1000).toLocaleTimeString()+' · #'+watchCycles:' · awaiting first live check')):(watchParams&&!scanController?'0 results · Start a new search':'')}
-function renderResults(data,p){
- watchParams={...p};
- const ranked=watchRank(data.rows,p);
- watchedRows=new Map(ranked.map(r=>[String(r.id),r]));
- drawWatchResults();return ranked.length
-}
-function stopWatchRefresh(){watchGeneration++;if(watchTimer!==null)clearTimeout(watchTimer);watchTimer=null;if(watchRequest){watchRequest.abort();watchRequest=null}}
-function scheduleWatchRefresh(delay=FLOW_REFRESH_MS){if(watchTimer!==null)clearTimeout(watchTimer);watchTimer=null;if(!watchedRows.size||!watchParams||document.hidden)return;watchTimer=setTimeout(()=>{watchTimer=null;void refreshWatchResults()},Math.max(delay,watchRetryAt-Date.now(),0))}
-async function refreshWatchResults(){
- if(!watchedRows.size||!watchParams||document.hidden)return;
- if(scanController||busy){scheduleWatchRefresh(FLOW_REFRESH_MS);return}
- if(watchRequest)return;
- if(watchRetryAt>Date.now()){scheduleWatchRefresh();return}
- const started=performance.now(),controller=new AbortController(),generation=watchGeneration,p={...watchParams};watchRequest=controller;
- const now=Date.now()/1000;
- for(const [id,row] of watchedRows){if(Number.isFinite(row.end_time)&&row.end_time<=now)watchedRows.delete(id)}
- const targets=[...watchedRows.values()].sort(watchOrder).map(r=>({id:String(r.id),condition:r.condition}));
- try{
-   for(let offset=0;offset<targets.length;offset+=FLOW_WATCH_BATCH){
-     if(watchRequest!==controller||generation!==watchGeneration||controller.signal.aborted)break;
-     const batch=targets.slice(offset,offset+FLOW_WATCH_BATCH);
-     const requestStarted=performance.now();
-     let timedOut=false;const deadline=setTimeout(()=>{timedOut=true;controller.abort()},45000);
-     try{
-       const response=await fetch('/api/strategies/order-flow-watch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({targets:batch,window:p.window,levels:p.levels}),signal:controller.signal});
-       if(response.status===429){const wait=Number(response.headers.get('Retry-After'))||60;watchRetryAt=Date.now()+Math.max(5,wait)*1000}
-       const data=await response.json();if(!response.ok||!Array.isArray(data.rows))throw Error(typeof data.detail==='string'?data.detail:'Live refresh unavailable');
-       if(watchRequest!==controller||generation!==watchGeneration||controller.signal.aborted)return;
-       const updates=new Map(data.rows.map(row=>[String(row.id),row]));const samples=[];
-       for(const target of batch){
-         const id=target.id,old=watchedRows.get(id);if(!old)continue;
-         const row=updates.get(id);
-         if(!row||row.condition!==old.condition){watchedRows.set(id,{...old,watchError:true});continue}
-         const next={...old,cvd_ratio:null,obi:null,trade_end:null,book_time:null,trades:null,trade_volume:null,...row,watchError:false};
-         if(verifiedFailure(row,p)){watchedRows.delete(id);seedFlow(next,p,true);continue}
-         watchedRows.set(id,next);
-         if(Number.isFinite(row.cvd_ratio)&&Number.isFinite(row.obi))samples.push(next);
-         seedFlow(next,p,true)
-       }
-       if(samples.length)saveSamples(samples,p);
-       watchLastUpdate=Number(data.updated)||Math.floor(Date.now()/1000);watchCycles++;watchRetryAt=0;drawWatchResults()
-     }catch(e){
-       if(watchRequest!==controller||generation!==watchGeneration)return;
-       if(controller.signal.aborted&&!timedOut)return;
-       for(const target of batch){const row=watchedRows.get(target.id);if(row)watchedRows.set(target.id,{...row,watchError:true})}
-       drawWatchResults();el('flowWatchStatus').textContent=watchedRows.size+' results · '+(timedOut?'Refresh timed out':e.message)+' · retry automatically';
-       const target=flowTarget();if(target&&batch.some(m=>m.id===target.id)&&watchParams?.window===target.p.window&&watchParams?.levels===target.p.levels){flowLatest=null;el('flowIndicatorStatus').textContent='Live refresh unavailable · retry automatically';drawFlow()}
-       if(watchRetryAt>Date.now()||controller.signal.aborted)break
-     }finally{clearTimeout(deadline)}
-     // Yield between batches to avoid flooding the public API.
-     if(offset+FLOW_WATCH_BATCH<targets.length)await new Promise(resolve=>setTimeout(resolve,Math.max(0,1000-(performance.now()-requestStarted))));
-   }
-   if(!targets.length)drawWatchResults()
- }finally{if(watchRequest===controller){watchRequest=null;scheduleWatchRefresh(Math.max(0,FLOW_REFRESH_MS-(performance.now()-started)))}}
+function updateSnapshotStatus(){el('flowWatchStatus').textContent=snapshotParams?snapshotRows.size+' results · '+(scanController?'searching next pages · saved observations':'saved observations · not live quotes'):''}
+function renderResults(data,p){snapshotParams={...p};appendSnapshots(snapshotRows,data.rows,p);drawSnapshots();return snapshotRows.size}
+function waitScanPage(ms,signal){
+ if(ms<=0||signal.aborted)return Promise.resolve();
+ return new Promise(resolve=>{let timer;const done=()=>{clearTimeout(timer);signal.removeEventListener('abort',done);resolve()};timer=setTimeout(done,ms);signal.addEventListener('abort',done,{once:true})})
 }
 function query(p,target){const q=new URLSearchParams({window:String(p.window),levels:String(p.levels)});if(target){q.set('token',target.id);q.set('condition',target.condition)}return '/api/strategies/order-flow?'+q}
 el('strategiesToggle').onclick=()=>{el('strategiesPanel').hidden=!el('strategiesPanel').hidden;el('strategiesToggle').setAttribute('aria-expanded',String(!el('strategiesPanel').hidden))};
@@ -154,27 +103,29 @@ el('useStrategy').onclick=async()=>{
  const controller=new AbortController();scanController=controller;setBusy(true);
  function summary(prefix,n){return prefix+aggregate.contracts+' contracts / '+aggregate.checked+' outcomes · '+aggregate.candidates+' OBI candidates · '+n+' matching outcomes · '+aggregate.skipped+' unavailable'+(aggregate.invalid_contracts?' · '+aggregate.invalid_contracts+' invalid contracts':'')}
  try{
-   p=settings();stopRecord();stopWatchRefresh();watchedRows.clear();watchLastUpdate=0;watchCycles=0;watchRetryAt=0;watchParams={...p};activateFlow(p);el('strategyResults').replaceChildren();updateWatchStatus();show('Searching active markets ending within 72 hours…');
-   let cursor='';const anchor=Math.floor(Date.now()/1000),seen=new Set(),results=new Map();
+   p=settings();stopRecord();snapshotRows.clear();snapshotParams={...p};activateFlow(p);el('strategyResults').replaceChildren();updateSnapshotStatus();show('Searching active markets ending within 72 hours…');
+   let cursor='';const anchor=Math.floor(Date.now()/1000),seen=new Set();
    do{
      if(controller.signal.aborted)break;
      const q=new URLSearchParams({window:String(p.window),levels:String(p.levels),obi:String(p.obi),cursor,anchor:String(anchor)});
+     const pageStarted=performance.now();
      const data=await fetchScanPage(q,controller.signal);
      if(controller.signal.aborted)break;
      if(!Array.isArray(data.rows))throw Error('Invalid scanner response');
-     for(const row of data.rows){results.set(row.id,row);seedFlow(row,p)}
-     aggregate.rows=[...results.values()];
+     const before=new Set(snapshotRows.keys());
+     const n=renderResults(data,p);
+     for(const [id,row] of snapshotRows)if(!before.has(id))seedFlow(row,p);
+     aggregate.rows=[...snapshotRows.values()];
      for(const k of ['checked','contracts','skipped','obi_filtered','candidates','invalid_contracts'])aggregate[k]+=Number(data[k])||0;
      aggregate.updated=data.updated;pages++;
-     const n=renderResults(aggregate,p);
      show(summary(data.next_cursor?'Scanning · ':'Complete · ',n));
-     cursor=data.next_cursor||'';if(cursor){if(seen.has(cursor))throw Error('Repeated market cursor');seen.add(cursor)}
+     cursor=data.next_cursor||'';if(cursor){if(seen.has(cursor))throw Error('Repeated market cursor');seen.add(cursor);await waitScanPage(Math.max(0,FLOW_REFRESH_MS-(performance.now()-pageStarted)),controller.signal)}
    }while(cursor);
-   if(!controller.signal.aborted){const saved=saveSamples([...watchedRows.values()],p);refreshTestMarkets();show(el('strategyStatus').textContent+' · '+new Date(aggregate.updated*1000).toLocaleTimeString()+(saved?'':' · storage unavailable'))}
+   if(!controller.signal.aborted){const saved=saveSamples([...snapshotRows.values()],p);refreshTestMarkets();show(el('strategyStatus').textContent+' · '+new Date(aggregate.updated*1000).toLocaleTimeString()+(saved?'':' · storage unavailable'))}
  }catch(e){if(!controller.signal.aborted)show((pages?'Partial scan · '+aggregate.contracts+' contracts · ':'')+e.message,true)}
  finally{
-   if(controller.signal.aborted){const n=p?renderResults(aggregate,p):0;if(p&&aggregate.rows.length){saveSamples([...watchedRows.values()],p);refreshTestMarkets()}show(summary('Stopped · ',n))}
-   scanController=null;setBusy(false);updateWatchStatus();scheduleWatchRefresh(100);if(flowTarget())scheduleFlow(100)
+   if(controller.signal.aborted){const n=snapshotRows.size;if(p&&aggregate.rows.length){saveSamples([...snapshotRows.values()],p);refreshTestMarkets()}show(summary('Stopped · ',n))}
+   scanController=null;setBusy(false);drawSnapshots();if(flowTarget())scheduleFlow(100)
  }
 };
 async function capture(target){if(recordTarget!==target)return;if(document.hidden){recordTimer=setTimeout(()=>capture(target),30000);return}if(selected?.source!=='polymarket'||selected?.id!==target.id){stopRecord();show('Recording stopped: selected market changed.');return}if(busy){recordTimer=setTimeout(()=>capture(target),30000);return}setBusy(true);try{const data=await api(query(target.p,target));if(recordTarget!==target)return;const saved=saveSamples(data.rows||[],target.p,target.label);refreshTestMarkets();if(!saved){stopRecord();show('Recording stopped: browser storage unavailable.',true);return}if(data.rows?.length){const row={...data.rows[0],label:target.label};renderResults({...data,rows:[row]},target.p);show('Recording '+target.label+' · '+new Date(row.time*1000).toLocaleTimeString()+' · CVD '+signed(row.cvd_ratio)+' · OBI '+signed(row.obi))}else show('Recording: data unavailable for this sample; no synthetic values saved.',true)}catch(e){show('Recording: '+e.message,true)}finally{setBusy(false);if(recordTarget===target)recordTimer=setTimeout(()=>capture(target),30000)}}
@@ -267,7 +218,6 @@ function scheduleFlow(ms=FLOW_REFRESH_MS){if(flowTimer!==null)clearTimeout(flowT
 async function pollFlow(){
  const target=flowTarget();if(!target||document.hidden){if(activeFlow)scheduleFlow();return}
  if(scanController||busy){scheduleFlow(FLOW_REFRESH_MS);return}
- if(watchParams&&watchedRows.has(target.id)&&watchParams.window===target.p.window&&watchParams.levels===target.p.levels){scheduleFlow();return}
  if(flowRequest)return;
  const started=performance.now(),controller=new AbortController();flowRequest=controller;flowPending=true;el('flowIndicatorStatus').textContent='Updating signed trades and order book…';
  try{
@@ -295,8 +245,7 @@ function hideOneFlow(key){if(!activeFlow)return;activeFlow={...activeFlow,[key]:
 el('hideCvdPane').onclick=()=>hideOneFlow('hideCvd');el('hideObiPane').onclick=()=>hideOneFlow('hideObi');
 window.addEventListener('marketlab:market',()=>syncFlow());
 window.addEventListener('resize',drawFlow);
-document.addEventListener('visibilitychange',()=>{if(document.hidden){stopFlowRequest();stopWatchRefresh()}else{syncFlow(true);scheduleWatchRefresh(100)}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopFlowRequest();else syncFlow(true)});
 
 refreshTestMarkets();syncFlow(true);
-setInterval(()=>{if(watchedRows.size&&watchParams&&!document.hidden&&!scanController&&!busy&&!watchRequest&&watchTimer===null)scheduleWatchRefresh(0)},FLOW_REFRESH_MS);
 })();

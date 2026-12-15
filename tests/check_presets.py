@@ -163,18 +163,18 @@ with patch.object(flow_module,'flow_batch_books',return_value=({},1)),patch.obje
     watch=flow_watch_snapshots([{'id':'456','condition':'0x'+'4'*64}],900,5)
     assert watch['rows'][0]['cvd_ratio']==1 and watch['rows'][0]['obi'] is None
 strategy_js=(static/'strategies.js').read_text()
-assert 'FLOW_WATCH_BATCH=30' in strategy_js and 'MAX_FLOW_RESULTS' not in strategy_js and 'order-flow-watch' in strategy_js and 'Close result' not in strategy_js and 'closedResults' not in strategy_js
+assert 'MAX_FLOW_RESULTS' not in strategy_js and 'order-flow-watch' not in strategy_js and 'Close result' not in strategy_js and 'closedResults' not in strategy_js
 assert all('id="'+k+'"' in html for k in ('flowWatchStatus','hideCvdPane','hideObiPane'))
 print('BOUNDED WATCH BATCH CHECK: passed')
 
-assert 'FLOW_REFRESH_MS=5000' in strategy_js and 'scheduleWatchRefresh(delay=FLOW_REFRESH_MS)' in strategy_js and 'scheduleFlow(ms=FLOW_REFRESH_MS)' in strategy_js
-assert 'Results refresh every 5 seconds' in html
+assert 'FLOW_REFRESH_MS=5000' in strategy_js and 'await waitScanPage(' in strategy_js and 'scheduleFlow(ms=FLOW_REFRESH_MS)' in strategy_js
+assert 'next search page starts every 5 seconds' in html
 print('FIVE SECOND STRATEGY REFRESH CHECK: passed')
 
-assert 'cursor=data.next_cursor' in strategy_js and 'offset+=FLOW_WATCH_BATCH' in strategy_js
-assert 'if(verifiedFailure(row,p)){watchedRows.delete(id)' in strategy_js
+assert 'cursor=data.next_cursor' in strategy_js and 'function appendSnapshots(' in strategy_js
+assert 'if(target.has(id)' in strategy_js and 'snapshotRows.delete' not in strategy_js
 assert len(FlowWatchRequest(targets=[{'id':str(i),'condition':'0x'+'4'*64} for i in range(30)]).targets)==30
-print('UNLIMITED RESULTS AND REMOVE INVALID SIGNALS CHECK: passed')
+print('UNLIMITED IMMUTABLE RESULTS CHECK: passed')
 
 from app import poly_event_url
 assert poly_event_url({'events':[{'slug':'example-event'}]})=='https://polymarket.com/event/example-event'
@@ -186,8 +186,8 @@ print('POLYMARKET EVENT LINK CHECK: passed')
 assert hasattr(flow_module.polymarket_ranked,'cache_info') and not hasattr(poly_event_url,'cache_info')
 print('EVENT LINK CACHE REGRESSION CHECK: passed')
 
-assert 'watchLastUpdate' in strategy_js and 'watchCycles++' in strategy_js and 'clearTimeout(deadline)' in strategy_js
-assert 'watchTimer===null)scheduleWatchRefresh(0)' in strategy_js
+assert 'function snapshotPrice(' in strategy_js and 'strategy-result-price' in strategy_js
+assert ' · Match ' not in strategy_js and 'scheduleWatchRefresh' not in strategy_js
 import inspect
 assert '_flow_watch_cache[key]=(started,result)' in inspect.getsource(flow_watch_snapshots)
-print('CONTINUOUS WATCH AND CACHE AGE CHECK: passed')
+print('SNAPSHOT PRICE AND CACHE CHECK: passed')

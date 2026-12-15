@@ -29,3 +29,5 @@
 .strategy-result .strategy-result-actions{display:flex;align-items:flex-start;justify-content:flex-end;gap:6px;flex:0 0 auto;flex-wrap:wrap}.flow-pane-title button{font-size:18px;padding:3px 10px}.strategy-indicator[hidden]{display:none!important}#flowWatchStatus{margin:5px 0}
 
 .market-link{display:block;width:fit-content;margin:4px 0 7px;color:var(--accent);font-size:13px;text-decoration:underline;text-underline-offset:3px}.market-link[hidden]{display:none!important}
+
+.strategy-result-heading{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.strategy-result-heading>strong:first-child{flex:1;min-width:120px}.strategy-result-price{color:var(--accent);white-space:nowrap;font-size:17px;font-variant-numeric:tabular-nums}.strategy-buy{color:#35c8a4}.strategy-sell{color:#ed6575}
