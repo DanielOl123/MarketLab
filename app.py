@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.41')
+app=FastAPI(title='MarketLab',version='0.9.42')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -108,7 +108,10 @@ def get(url,params=None):
         if not hasattr(_gamma_connections,'session'):
             _gamma_connections.session=requests.Session()
         requester=_gamma_connections.session
-    r=requester.get(url,params=params,timeout=(4,9),headers={'Accept':'application/json','User-Agent':'MarketLab/0.6'});r.raise_for_status();return r.json()
+    r=requester.get(url,params=params,timeout=(4,9),headers={'Accept':'application/json','User-Agent':'MarketLab/0.6'});r.raise_for_status()
+    if url.endswith('/markets/keyset') and (params or {}).get('order')=='endDate' and r.headers.get('X-Order-Fallback'):
+        raise ValueError('Polymarket rejected end-date ordering')
+    return r.json()
 
 def row(t,o,h,l,c,v):return dict(time=int(t),open=float(o),high=float(h),low=float(l),close=float(c),volume=float(v))
 
@@ -492,8 +495,16 @@ def search_poly_events(q:str=Query(default='',max_length=100)):
 
 @app.get('/api/polymarket/event/{event_id}')
 def get_poly_event(event_id:str,filters:str=''):
-    if not event_id.isdigit() or len(event_id)>30:raise HTTPException(400,'Invalid event')
+    standalone=event_id.startswith('m-')
+    identifier=event_id[2:] if standalone else event_id
+    if not identifier.isdigit() or len(identifier)>30:raise HTTPException(400,'Invalid event')
     try:
+        if standalone:
+            market=get('https://gamma-api.polymarket.com/markets/'+identifier)
+            if str(market.get('id'))!=identifier:raise ValueError('Market mismatch')
+            event={'id':identifier,'title':str(market.get('question') or 'Market'),'markets':[market]}
+            contracts=poly_discovery_contracts(event,discovery_config(filters,'polymarket')) if filters else poly_event_contracts(event)
+            return {'event_id':event_id,'label':event['title'],'closed':not poly_tradeable(market),'contracts':contracts}
         event=get('https://gamma-api.polymarket.com/events/'+event_id)
         summary=poly_event_summary(event)
         if not summary:return {'event_id':event_id,'label':str(event.get('title') or 'Event'),'closed':True,'contracts':[]}
@@ -622,7 +633,64 @@ def poly_discovery_contracts(event,config,now=None):
             positions=discovery_sort(positions,config)
             result.append({**contract,'positions':positions,'sort_value':positions[0]['sort_value'],'discovery_metrics':snapshot})
     return discovery_sort(result,config)
+
+def discovery_market_mode(q,config):
+    return not q.strip() and config['sort']=='end' and config['direction']=='asc'
+def market_discovery_cursor(cursor,now):
+    import json
+    if not cursor:return '',now,None
+    state=json.loads(cursor)
+    after=state['after'];since=discovery_number(state['since']);last=discovery_number(state['last'])
+    if not isinstance(after,str) or not after or since is None or since>now+60 or (last is not None and last<since):raise ValueError('Invalid market cursor')
+    return after,since,last
+def merge_market_discovery(old,new):
+    if old is None:return new
+    # Keep the representative of the earliest matching contract, never a later duplicate.
+    representative=old if old['sort_value']<=new['sort_value'] else new
+    ids=sorted(set(old['matched_position_ids'])|set(new['matched_position_ids']))
+    return {**representative,'matched_position_ids':ids,'match_count':len(ids)}
+def poly_market_discovery_page(config,cursor,now):
+    import json
+    after,since,last=market_discovery_cursor(cursor,now)
+    iso=lambda ts:datetime.fromtimestamp(ts,timezone.utc).isoformat()
+    params={'closed':'false','limit':100,'order':'endDate','ascending':'true','end_date_min':iso(since)}
+    if 'end' in config['filters']:params['end_date_max']=iso(since+config['filters']['end']*86400)
+    if 'category' in config['filters']:params['include_tag']='true'
+    if after:params['after_cursor']=after
+    data=get('https://gamma-api.polymarket.com/markets/keyset',params)
+    markets=data['markets'];next_after=data.get('next_cursor') or None
+    if not isinstance(markets,list):raise ValueError('Invalid market response')
+    if next_after and (not isinstance(next_after,str) or next_after==after):raise ValueError('Repeated market cursor')
+    result={}
+    for m in markets:
+        if not isinstance(m,dict):raise ValueError('Invalid market')
+        end=discovery_time(poly_end_date(m))
+        if end is not None:
+            if last is not None and end<last:raise ValueError('Polymarket returned non-ascending end dates')
+            last=end
+        if not poly_tradeable(m) or end is None or end<=now:continue
+        parents=m.get('events') or []
+        if not isinstance(parents,list):raise ValueError('Invalid market events')
+        # Preserve event grouping; the same market may belong to more than one event.
+        candidates=[(e,poly_event_summary(e)) for e in parents if isinstance(e,dict)]
+        if not candidates:
+            mid=str(m.get('id') or '')
+            if not mid.isdigit() or len(mid)>30:raise ValueError('Market without valid event or ID')
+            label=str(m.get('question') or 'Market')
+            candidates=[({}, {'event_id':'m-'+mid,'label':label,'closed':False,'end_date':poly_end_date(m)})]
+        for e,summary in candidates:
+            if not summary:continue
+            contracts=poly_discovery_contracts({**e,'markets':[m]},config,now)
+            if not contracts:continue
+            representative=contracts[0]
+            ids=sorted({v['id'] for c in contracts for v in c['positions']})
+            item={**summary,'match_count':len(ids),'matched_position_ids':ids,'sort_value':representative['sort_value'],'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']}
+            eid=summary['event_id'];result[eid]=merge_market_discovery(result.get(eid),item)
+    next_cursor=json.dumps({'after':next_after,'since':since,'last':last},separators=(',',':')) if next_after else None
+    return list(result.values()),next_cursor,len(markets)
+
 def poly_discovery_page(q,config,cursor,now):
+    if discovery_market_mode(q,config):return poly_market_discovery_page(config,cursor,now)
     if q.strip():
         page=int(cursor or '1')
         if page<1:raise ValueError('Invalid page')
@@ -648,26 +716,30 @@ def poly_discovery_page(q,config,cursor,now):
 @app.get('/api/polymarket/discover')
 def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1):
     config=discovery_config(filters,'polymarket')
-    if len(q)>100 or len(cursor)>2000 or not 1<=batch<=4:raise HTTPException(400,'Invalid discovery request')
+    if len(q)>100 or len(cursor)>8000 or not 1<=batch<=4:raise HTTPException(400,'Invalid discovery request')
     found={};scanned=0;pages=0;seen={cursor};page_error=None
-    started=time.monotonic();now=time.time()
+    started=time.monotonic();now=time.time();market_mode=discovery_market_mode(q,config)
     # Cursor pages must be fetched in sequence. Batch them on the server to avoid browser round trips.
     for _ in range(batch):
         try:
             items,next_cursor,count=poly_discovery_page(q,config,cursor,now)
             if next_cursor and next_cursor in seen:raise ValueError('Repeated search page')
         except HTTPException:raise
-        except Exception:
-            if not pages:raise HTTPException(502,'Polymarket discovery page unavailable')
-            page_error='Polymarket discovery page unavailable'
+        except Exception as exc:
+            detail='Polymarket discovery page unavailable'
+            if isinstance(exc,ValueError) and str(exc) in ('Polymarket returned non-ascending end dates','Polymarket rejected end-date ordering','Repeated market cursor'):detail=str(exc)
+            if not pages:raise HTTPException(502,detail)
+            page_error=detail
             break
-        for item in items:found[item['event_id']]=item
+        for item in items:
+            eid=item['event_id']
+            found[eid]=merge_market_discovery(found.get(eid),item) if market_mode else item
         scanned+=count;pages+=1;cursor=next_cursor
         if not cursor:break
         seen.add(cursor)
         # Keep each batch short and let the browser stop before requesting more pages.
         if time.monotonic()-started>=4:break
-    return {'items':discovery_sort(list(found.values()),config),'next_cursor':cursor,'scanned':scanned,'pages':pages,'page_error':page_error}
+    return {'items':discovery_sort(list(found.values()),config),'next_cursor':cursor,'scanned':scanned,'pages':pages,'page_error':page_error,'scan_unit':'contracts' if market_mode else 'events'}
 @app.get('/api/kraken/discover')
 def discover_kraken(q:str='',filters:str=''):
     config=discovery_config(filters,'kraken')

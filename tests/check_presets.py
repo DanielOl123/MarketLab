@@ -251,7 +251,7 @@ dated_results=poly_discovery_contracts(dated,discovery_config(end_cfg,'polymarke
 assert [c['question'] for c in dated_results]==['Nearest','Later']
 assert dated_results[0]['discovery_metrics']=={'volume24h':6500.0,'spread_cents':3.0,'end_date':'2026-12-17T12:00:00+00:00'}
 with patch('app.get',return_value={'events':[dated],'next_cursor':None}),patch('app.time.time',return_value=fixed_now):
-    matched=discover_poly('',end_cfg,'')['items'][0]
+    matched=discover_poly('example',end_cfg,'')['items'][0]
     assert matched['match_count']==4 and matched['matching_contract']=='Nearest'
     assert matched['discovery_metrics']==dated_results[0]['discovery_metrics']
     assert matched['sort_value']==dated_results[0]['sort_value']
@@ -262,14 +262,14 @@ print('FUTURE END SORT AND MATCHED CONTRACT METRICS CHECK: passed')
 
 # Batches follow every opaque cursor without dropping events; failed pages retain their cursor.
 with patch('app.get',side_effect=[{'events':[dated],'next_cursor':'cursor-A'},{'events':[{**dated,'id':'124'}],'next_cursor':'cursor-B'},{'events':[{**dated,'id':'125'}],'next_cursor':None}]) as upstream,patch('app.time.time',return_value=fixed_now):
-    batch_result=discover_poly('',end_cfg,'',4)
+    batch_result=discover_poly('',json.dumps({'filters':{'volume':5000,'spread':3},'sort':'name','direction':'asc'}),'',4)
     assert batch_result['pages']==3 and batch_result['scanned']==3 and batch_result['next_cursor'] is None
     assert {x['event_id'] for x in batch_result['items']}=={'123','124','125'}
     assert 'after_cursor' not in upstream.call_args_list[0].args[1]
     assert upstream.call_args_list[1].args[1]['after_cursor']=='cursor-A'
     assert upstream.call_args_list[2].args[1]['after_cursor']=='cursor-B'
 with patch('app.get',side_effect=[{'events':[dated],'next_cursor':'retry-me'},RuntimeError('network')]),patch('app.time.time',return_value=fixed_now):
-    batch_result=discover_poly('',end_cfg,'',4)
+    batch_result=discover_poly('',json.dumps({'filters':{'volume':5000,'spread':3},'sort':'name','direction':'asc'}),'',4)
     assert batch_result['pages']==1 and batch_result['next_cursor']=='retry-me' and batch_result['page_error']
     assert batch_result['items'][0]['event_id']=='123'
 with patch('app.get',side_effect=[{'events':[event],'pagination':{'hasMore':True}},{'events':[{**event,'id':'126'}],'pagination':{'hasMore':False}}]) as upstream:
@@ -278,3 +278,35 @@ with patch('app.get',side_effect=[{'events':[event],'pagination':{'hasMore':True
     assert upstream.call_args_list[1].args[1]['page']==3
 assert "batch:first?'1':'4'" in js and 'controller.signal' in js and 'if(first||data.items.length)showDiscoveryEvents' in js
 print('BATCHED DISCOVERY AND CURSOR CONTINUITY CHECK: passed')
+
+# API-level end-date ordering, cursor continuity, event grouping and regression detection.
+def with_parent(m,eid):
+    return {**m,'events':[{'id':str(eid),'title':'Event '+str(eid),'slug':'event-'+str(eid)}]}
+early=with_parent(dated_market(31,'Earliest','2026-12-17T12:00:00Z',6500,.03),123)
+later=with_parent(dated_market(32,'Later same event','2026-12-19T12:00:00Z',9000,.01),123)
+other=with_parent(dated_market(33,'Other event','2026-12-18T12:00:00Z',7500,.02),124)
+low=with_parent(dated_market(34,'Below volume','2026-12-16T22:00:00Z',4999,.01),125)
+with patch('app.get',side_effect=[{'markets':[low,early],'next_cursor':'A'},{'markets':[other,later],'next_cursor':None}]) as upstream,patch('app.time.time',return_value=fixed_now):
+    first=discover_poly('',end_cfg,'',1)
+    second=discover_poly('',end_cfg,first['next_cursor'],1)
+    assert first['scan_unit']=='contracts' and first['scanned']==2 and first['items'][0]['event_id']=='123'
+    assert [v['event_id'] for v in second['items']]==['124','123']
+    assert upstream.call_args_list[0].args[0].endswith('/markets/keyset')
+    params=upstream.call_args_list[0].args[1]
+    assert params['order']=='endDate' and params['ascending']=='true' and params['end_date_min']=='2026-12-16T19:00:00+00:00'
+    assert upstream.call_args_list[1].args[1]['after_cursor']=='A'
+    assert upstream.call_args_list[1].args[1]['end_date_min']==params['end_date_min']
+with patch('app.get',side_effect=[{'markets':[early],'next_cursor':'A'},{'markets':[other,later],'next_cursor':None}]),patch('app.time.time',return_value=fixed_now):
+    combined=discover_poly('',end_cfg,'',4)
+    assert [v['event_id'] for v in combined['items']]==['123','124']
+    assert combined['items'][0]['matching_contract']=='Earliest' and combined['items'][0]['match_count']==4
+with patch('app.get',side_effect=[{'markets':[later],'next_cursor':'A'},{'markets':[early],'next_cursor':None}]),patch('app.time.time',return_value=fixed_now):
+    partial=discover_poly('',end_cfg,'',4)
+    assert partial['pages']==1 and partial['page_error']=='Polymarket returned non-ascending end dates'
+    assert partial['items'][0]['matching_contract']=='Later same event'
+with patch('app.get',return_value={'markets':[dated_market(35,'Standalone','2026-12-17T12:00:00Z',6000,.02)]}),patch('app.time.time',return_value=fixed_now):
+    assert discover_poly('',end_cfg,'')['items'][0]['event_id']=='m-35'
+with patch('app.get',return_value=dated_market(35,'Standalone','2026-12-17T12:00:00Z',6000,.02)),patch('app.time.time',return_value=fixed_now):
+    assert len(get_poly_event('m-35',end_cfg)['contracts'])==1
+assert 'mergeDiscoveryEvent(found.get(item.event_id),item)' in js
+print('UPSTREAM MARKET END ORDER AND GROUPED CURSOR CHECK: passed')
