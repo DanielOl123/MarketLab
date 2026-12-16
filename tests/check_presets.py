@@ -125,7 +125,7 @@ from app import poly_end_date
 assert poly_end_date({'endDate':'2026-12-31T12:00:00Z'})=='2026-12-31T12:00:00+00:00'
 assert poly_end_date({'endDateIso':'2026-12-31'})=='2026-12-31'
 assert poly_end_date({'endDate':'bad'}) is None and poly_end_date({}) is None
-assert 'Timeframe: ' in js and ' · Ends: ' in js
+assert 'Timeframe: ' in js and ' · Market end: ' in js
 print('MARKET END DATE CHECK: passed')
 
 assert 'data-block="watch"' in html and 'Your saved markets appear here.' not in js and 'Choose an available indicator.' not in js
