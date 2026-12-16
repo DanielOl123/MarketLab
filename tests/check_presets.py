@@ -236,7 +236,7 @@ print('COMPACT EMPTY WATCHLIST AND CHART TIMEFRAME CHECK: passed')
 assert html.count('id="discoverSearch"')==1 and 'id="discoverStop"' not in html and 'discoverStop' not in js
 assert "b.textContent=running?'Stop':'Search'" in js
 assert "if(discoveryRunning){cancelDiscovery();return}" in js
-assert 'function cancelDiscovery(){clearTimeout(searchTimer);++searchId;if(discoveryFlush)discoveryFlush();stopDiscoveryUI();' in js
+assert 'function cancelDiscovery(){clearTimeout(searchTimer);++searchId;stopDiscoveryUI();' in js
 assert 'setDiscoveryRunning(true);' in js and 'finally{if(gen===searchId)stopDiscoveryUI()}' in js
 print('SINGLE SEARCH STOP BUTTON CHECK: passed')
 
@@ -260,24 +260,20 @@ with patch('app.get',return_value=dated),patch('app.time.time',return_value=fixe
 assert 'discoveryMetricsLine(event.discovery_metrics)' in js and 'discoveryMetricsLine(m.discovery_metrics)' in js
 print('FUTURE END SORT AND MATCHED CONTRACT METRICS CHECK: passed')
 
-# Batches follow every opaque cursor without dropping events; failed pages retain their cursor.
-with patch('app.get',side_effect=[{'events':[dated],'next_cursor':'cursor-A'},{'events':[{**dated,'id':'124'}],'next_cursor':'cursor-B'},{'events':[{**dated,'id':'125'}],'next_cursor':None}]) as upstream,patch('app.time.time',return_value=fixed_now):
-    batch_result=discover_poly('',json.dumps({'filters':{'volume':5000,'spread':3},'sort':'name','direction':'asc'}),'',4)
-    assert batch_result['pages']==3 and batch_result['scanned']==3 and batch_result['next_cursor'] is None
-    assert {x['event_id'] for x in batch_result['items']}=={'123','124','125'}
-    assert 'after_cursor' not in upstream.call_args_list[0].args[1]
-    assert upstream.call_args_list[1].args[1]['after_cursor']=='cursor-A'
-    assert upstream.call_args_list[2].args[1]['after_cursor']=='cursor-B'
-with patch('app.get',side_effect=[{'events':[dated],'next_cursor':'retry-me'},RuntimeError('network')]),patch('app.time.time',return_value=fixed_now):
-    batch_result=discover_poly('',json.dumps({'filters':{'volume':5000,'spread':3},'sort':'name','direction':'asc'}),'',4)
-    assert batch_result['pages']==1 and batch_result['next_cursor']=='retry-me' and batch_result['page_error']
-    assert batch_result['items'][0]['event_id']=='123'
-with patch('app.get',side_effect=[{'events':[event],'pagination':{'hasMore':True}},{'events':[{**event,'id':'126'}],'pagination':{'hasMore':False}}]) as upstream:
-    result=discover_poly('example',cfg,'2',4)
-    assert result['pages']==2 and result['next_cursor'] is None and len(result['items'])==2
-    assert upstream.call_args_list[1].args[1]['page']==3
-assert "batch:first?'1':'8'" in js and 'controller.signal' in js and 'if(first||data.items.length)showDiscoveryEvents' in js
-print('BATCHED DISCOVERY AND CURSOR CONTINUITY CHECK: passed')
+# Every request reads exactly one upstream page. Opaque cursor continues on the next request.
+with patch('app.get',side_effect=[{'events':[event],'next_cursor':'next-page'},{'events':[{**event,'id':'126'}],'next_cursor':None}]) as upstream:
+    first=discover_poly('',cfg,'')
+    second=discover_poly('',cfg,first['next_cursor'])
+    assert first['pages']==second['pages']==1 and first['scanned']==second['scanned']==1
+    assert upstream.call_args_list[1].args[1]['after_cursor']=='next-page'
+    assert second['next_cursor'] is None
+with patch('app.get') as upstream:
+    try:discover_poly('',cfg,'',8)
+    except Exception as exc:assert exc.status_code==400
+    else:raise AssertionError('Multiple pages per request accepted')
+    upstream.assert_not_called()
+assert 'controller.signal' in js and 'if(first||data.items.length)showDiscoveryEvents' in js
+print('SINGLE PAGE AND CURSOR CONTINUITY CHECK: passed')
 
 # API-level end-date ordering, cursor continuity, event grouping and regression detection.
 def with_parent(m,eid):
@@ -296,14 +292,11 @@ with patch('app.get',side_effect=[{'markets':[low,early],'next_cursor':'A'},{'ma
     assert params['order']=='endDate' and params['ascending']=='true' and params['end_date_min']=='2026-12-16T19:00:00+00:00'
     assert upstream.call_args_list[1].args[1]['after_cursor']=='A'
     assert upstream.call_args_list[1].args[1]['end_date_min']==params['end_date_min']
-with patch('app.get',side_effect=[{'markets':[early],'next_cursor':'A'},{'markets':[other,later],'next_cursor':None}]),patch('app.time.time',return_value=fixed_now):
-    combined=discover_poly('',end_cfg,'',4)
-    assert [v['event_id'] for v in combined['items']]==['123','124']
-    assert combined['items'][0]['matching_contract']=='Earliest' and combined['items'][0]['match_count']==4
 with patch('app.get',side_effect=[{'markets':[later],'next_cursor':'A'},{'markets':[early],'next_cursor':None}]),patch('app.time.time',return_value=fixed_now):
-    partial=discover_poly('',end_cfg,'',4)
-    assert partial['pages']==1 and partial['page_error']=='Polymarket returned non-ascending end dates'
-    assert partial['items'][0]['matching_contract']=='Later same event'
+    first=discover_poly('',end_cfg,'')
+    try:discover_poly('',end_cfg,first['next_cursor'])
+    except Exception as exc:assert exc.status_code==502 and exc.detail=='Polymarket returned non-ascending end dates'
+    else:raise AssertionError('Non-ascending page accepted')
 with patch('app.get',return_value={'markets':[dated_market(35,'Standalone','2026-12-17T12:00:00Z',6000,.02)]}),patch('app.time.time',return_value=fixed_now):
     assert discover_poly('',end_cfg,'')['items'][0]['event_id']=='m-35'
 with patch('app.get',return_value=dated_market(35,'Standalone','2026-12-17T12:00:00Z',6000,.02)),patch('app.time.time',return_value=fixed_now):
@@ -321,56 +314,29 @@ assert poly_discovery_volume({'volumeNum':100000}) is None
 assert not poly_discovery_prefilter({'volumeNum':100000,'spread':.01},cfg_fast,fixed_now,fixed_now+86400)
 from app import poly_discovery_contracts as full_match
 with patch('app.get',return_value={'markets':[low,early]}),patch('app.time.time',return_value=fixed_now),patch('app.poly_discovery_contracts',wraps=full_match) as matcher:
-    fast=discover_poly('',end_cfg,'',8)
+    fast=discover_poly('',end_cfg,'')
     assert fast['scanned']==2 and fast['items'][0]['event_id']=='123' and matcher.call_count==1
-pages=[{'markets':[with_parent(dated_market(100+i,'Match '+str(i),'2026-12-17T12:00:00Z',6500,.02),100+i)],'next_cursor':str(i+1) if i<7 else None} for i in range(8)]
-with patch('app.get',side_effect=pages),patch('app.time.time',return_value=fixed_now):
-    fast=discover_poly('',end_cfg,'',8)
-    assert fast['pages']==8 and fast['scanned']==8 and len(fast['items'])==8 and fast['next_cursor'] is None
 assert 'rendered=new Map()' in js and 'entry.signature!==signature' in js and 'root.insertBefore(entry.node,anchor)' in js
-print('FAST PREFILTER EIGHT-PAGE BATCH AND REUSED RESULT ROWS CHECK: passed')
+print('FAST PREFILTER AND REUSED RESULT ROWS CHECK: passed')
 
-# Parallel date ranges cover the entire future with no duplicate boundary matches.
-from app import discover_poly_parallel,discovery_windows,poly_market_discovery_page
-from datetime import datetime,timezone
-import time as test_clock
-from concurrent.futures import ThreadPoolExecutor
-windows=discovery_windows(fixed_now,cfg_fast)
-assert len(windows)==4 and windows[0][0]==fixed_now and windows[-1][1] is None
-assert all(windows[i][1]==windows[i+1][0] and not windows[i][2] for i in range(3))
-limited=discovery_windows(fixed_now,discovery_config(json.dumps({'filters':{'end':1},'sort':'end','direction':'asc'}),'polymarket'))
-assert len(limited)==2 and limited[-1][1]==fixed_now+86400 and limited[-1][2]
-# Mock identical upstream data with inclusive endpoint bounds and opaque pagination.
-catalog=[]
-for i,offset in enumerate([3600,21600,30000,86400,90000,604800,700000]):
-    when=datetime.fromtimestamp(fixed_now+offset,timezone.utc).isoformat()
-    catalog.append(with_parent(dated_market(200+i,'Range '+str(i),when,6500,.02),200+i))
-def fake_page(url,params):
-    test_clock.sleep(.035)
-    lower=datetime.fromisoformat(params['end_date_min']).timestamp()
-    upper=datetime.fromisoformat(params['end_date_max']).timestamp() if 'end_date_max' in params else float('inf')
-    rows=[m for m in catalog if lower<=datetime.fromisoformat(m['endDate']).timestamp()<=upper]
-    index=int(params.get('after_cursor','0'))
-    return {'markets':rows[index:index+1],'next_cursor':str(index+1) if index+1<len(rows) else None}
-with patch('app.get',side_effect=fake_page),patch('app.time.time',return_value=fixed_now):
-    start=test_clock.perf_counter()
-    sequential=[]
-    for window in windows:
-        cursor=''
-        while cursor is not None:
-            rows,cursor,count=poly_market_discovery_page(cfg_fast,cursor,fixed_now,window,fixed_now)
-            sequential.extend(rows)
-    serial_time=test_clock.perf_counter()-start
-    start=test_clock.perf_counter()
-    state='';parallel=[];scanned=0
-    while state is not None:
-        result=discover_poly_parallel(end_cfg,state,8)
-        assert not result['page_error']
-        parallel.extend(item for lane in result['lanes'] for item in lane['items'])
-        scanned+=result['scanned'];state=result['next_state']
-    parallel_time=test_clock.perf_counter()-start
-    assert len(sequential)==len(parallel)==scanned==7
-    assert sorted(x['event_id'] for x in sequential)==sorted(x['event_id'] for x in parallel)
-    print(f'PARALLEL MOCK BENCHMARK (7 contracts, 35ms simulated page latency): sequential={serial_time:.3f}s parallel={parallel_time:.3f}s speedup={serial_time/parallel_time:.2f}x')
-assert 'discoveryFlush=()=>publish(true)' in js and 'if(!all&&!completed[i])break' in js
-print('PARALLEL DATE WINDOW COVERAGE AND ORDER CHECK: passed')
+# End in UI hours, backend days for compatibility. Fix the upper endpoint across all pages.
+end72=json.dumps({'filters':{'end':3,'volume':5000,'spread':3},'sort':'end','direction':'asc'})
+at_limit=with_parent(dated_market(41,'Exactly 72 hours','2026-12-19T19:00:00Z',7000,.02),141)
+over_limit=with_parent(dated_market(42,'After cutoff','2026-12-19T19:00:01Z',7000,.02),142)
+with patch('app.get',side_effect=[{'markets':[early],'next_cursor':'A'},{'markets':[at_limit,over_limit],'next_cursor':'B'}]) as upstream:
+    with patch('app.time.time',return_value=fixed_now):
+        first=discover_poly('',end72,'')
+    with patch('app.time.time',return_value=fixed_now+300):
+        second=discover_poly('',end72,first['next_cursor'])
+    assert [v['event_id'] for v in second['items']]==['141'] and second['next_cursor'] is None
+    params1=upstream.call_args_list[0].args[1];params2=upstream.call_args_list[1].args[1]
+    assert params1['limit']==100 and params1['end_date_max']=='2026-12-19T19:00:00+00:00'
+    assert params1['end_date_min']==params2['end_date_min'] and params1['end_date_max']==params2['end_date_max']
+end12=json.dumps({'filters':{'end':.5},'sort':'end','direction':'asc'})
+with patch('app.get',return_value={'markets':[]}) as upstream,patch('app.time.time',return_value=fixed_now):
+    discover_poly('',end12,'')
+    assert upstream.call_args.args[1]['end_date_max']=='2026-12-17T07:00:00+00:00'
+assert "end:['End','number','Within (hours)',3]" in js and "end:'End'" in js and 'Number(v)/24' in js
+assert 'discover-parallel' not in js and 'discover-parallel' not in Path('app.py').read_text()
+assert 'batch:first' not in js and 'Math.max(0,650-' in js
+print('SINGLE STREAM, CUSTOM END HOURS AND FIXED CUTOFF CHECK: passed')

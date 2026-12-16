@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.44')
+app=FastAPI(title='MarketLab',version='0.9.45')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -101,8 +101,6 @@ async def protect(request: Request, call_next):
 
 
 _gamma_connections=threading.local()
-_gamma_market_pace_lock=threading.Lock()
-_gamma_market_next=0.0
 def get(url,params=None):
     # Reuse the Gamma HTTPS connection within each worker; never share sessions across threads.
     requester=requests
@@ -110,14 +108,6 @@ def get(url,params=None):
         if not hasattr(_gamma_connections,'session'):
             _gamma_connections.session=requests.Session()
         requester=_gamma_connections.session
-    if url.endswith('/markets/keyset'):
-        # Shared pacing, below the published markets request limit, including concurrent searches.
-        global _gamma_market_next
-        with _gamma_market_pace_lock:
-            tick=time.monotonic()
-            slot=max(tick,_gamma_market_next)
-            _gamma_market_next=slot+0.05
-        if slot>tick:time.sleep(slot-tick)
     r=requester.get(url,params=params,timeout=(4,9),headers={'Accept':'application/json','User-Agent':'MarketLab/0.6'});r.raise_for_status()
     if url.endswith('/markets/keyset') and (params or {}).get('order')=='endDate' and r.headers.get('X-Order-Fallback'):
         raise ValueError('Polymarket rejected end-date ordering')
@@ -679,39 +669,32 @@ def merge_market_discovery(old,new):
     representative=old if old['sort_value']<=new['sort_value'] else new
     ids=sorted(set(old['matched_position_ids'])|set(new['matched_position_ids']))
     return {**representative,'matched_position_ids':ids,'match_count':len(ids)}
-def poly_market_discovery_page(config,cursor,now,window=None,anchor=None):
+def poly_market_discovery_page(config,cursor,now):
     import json
     after,since,last=market_discovery_cursor(cursor,now)
-    if not cursor and anchor is not None:since=anchor
-    if anchor is not None and since!=anchor:raise ValueError('Mismatched search anchor')
     iso=lambda ts:datetime.fromtimestamp(ts,timezone.utc).isoformat()
     params={'closed':'false','limit':100,'order':'endDate','ascending':'true','end_date_min':iso(since)}
-    if 'end' in config['filters']:params['end_date_max']=iso(since+config['filters']['end']*86400)
-    if window is not None:
-        lower,upper,inclusive=window
-        # Overlap upstream by one second, then enforce disjoint local boundaries.
-        params['end_date_min']=iso(max(since,lower-1))
-        if upper is not None:params['end_date_max']=iso(upper+1)
+    cutoff=since+config['filters']['end']*86400 if 'end' in config['filters'] else None
+    if cutoff is not None:params['end_date_max']=iso(cutoff)
     if 'category' in config['filters']:params['include_tag']='true'
     if after:params['after_cursor']=after
     data=get('https://gamma-api.polymarket.com/markets/keyset',params)
     markets=data['markets'];next_after=data.get('next_cursor') or None
     if not isinstance(markets,list):raise ValueError('Invalid market response')
     if next_after and (not isinstance(next_after,str) or next_after==after):raise ValueError('Repeated market cursor')
-    result={};owned_count=0
+    result={};past_cutoff=False
     for m in markets:
         if not isinstance(m,dict):raise ValueError('Invalid market')
         end=discovery_time(poly_end_date(m))
         if end is not None:
             if last is not None and end<last:raise ValueError('Polymarket returned non-ascending end dates')
             last=end
-        if window is not None:
-            if end is None:continue
-            if end<max(since,lower-1) or (upper is not None and end>upper+1):raise ValueError('Polymarket ignored date bounds')
-            if end<lower or (upper is not None and (end>upper or (end==upper and not inclusive))):continue
-        owned_count+=1
+        # The cutoff is fixed at the first page, even if a scan spans several minutes.
+        if cutoff is not None and end is not None and end>cutoff:
+            past_cutoff=True
+            continue
         if not poly_tradeable(m) or end is None or end<=now:continue
-        if not poly_discovery_prefilter(m,config,now,end):continue
+        if not poly_discovery_prefilter(m,config,since,end):continue
         parents=m.get('events') or []
         if not isinstance(parents,list):raise ValueError('Invalid market events')
         # Preserve event grouping; the same market may belong to more than one event.
@@ -723,14 +706,14 @@ def poly_market_discovery_page(config,cursor,now,window=None,anchor=None):
             candidates=[({}, {'event_id':'m-'+mid,'label':label,'closed':False,'end_date':poly_end_date(m)})]
         for e,summary in candidates:
             if not summary:continue
-            contracts=poly_discovery_contracts({**e,'markets':[m]},config,now)
+            contracts=poly_discovery_contracts({**e,'markets':[m]},config,since)
             if not contracts:continue
             representative=contracts[0]
             ids=sorted({v['id'] for c in contracts for v in c['positions']})
             item={**summary,'match_count':len(ids),'matched_position_ids':ids,'sort_value':representative['sort_value'],'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']}
             eid=summary['event_id'];result[eid]=merge_market_discovery(result.get(eid),item)
-    next_cursor=json.dumps({'after':next_after,'since':since,'last':last},separators=(',',':')) if next_after else None
-    return list(result.values()),next_cursor,owned_count if window is not None else len(markets)
+    next_cursor=json.dumps({'after':next_after,'since':since,'last':last},separators=(',',':')) if next_after and not past_cutoff else None
+    return list(result.values()),next_cursor,len(markets)
 
 def poly_discovery_page(q,config,cursor,now):
     if discovery_market_mode(q,config):return poly_market_discovery_page(config,cursor,now)
@@ -759,85 +742,17 @@ def poly_discovery_page(q,config,cursor,now):
 @app.get('/api/polymarket/discover')
 def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1):
     config=discovery_config(filters,'polymarket')
-    if len(q)>100 or len(cursor)>8000 or not 1<=batch<=8:raise HTTPException(400,'Invalid discovery request')
-    found={};scanned=0;pages=0;seen={cursor};page_error=None
-    started=time.monotonic();now=time.time();market_mode=discovery_market_mode(q,config)
-    # Cursor pages must be fetched in sequence. Batch them on the server to avoid browser round trips.
-    for _ in range(batch):
-        try:
-            items,next_cursor,count=poly_discovery_page(q,config,cursor,now)
-            if next_cursor and next_cursor in seen:raise ValueError('Repeated search page')
-        except HTTPException:raise
-        except Exception as exc:
-            detail='Polymarket discovery page unavailable'
-            if isinstance(exc,ValueError) and str(exc) in ('Polymarket returned non-ascending end dates','Polymarket rejected end-date ordering','Repeated market cursor'):detail=str(exc)
-            if not pages:raise HTTPException(502,detail)
-            page_error=detail
-            break
-        for item in items:
-            eid=item['event_id']
-            found[eid]=merge_market_discovery(found.get(eid),item) if market_mode else item
-        scanned+=count;pages+=1;cursor=next_cursor
-        if not cursor:break
-        seen.add(cursor)
-        # Keep each batch short and let the browser stop before requesting more pages.
-        if time.monotonic()-started>=6:break
-    return {'items':discovery_sort(list(found.values()),config),'next_cursor':cursor,'scanned':scanned,'pages':pages,'page_error':page_error,'scan_unit':'contracts' if market_mode else 'events'}
-
-# Independent date windows can follow their own opaque cursors concurrently.
-from concurrent.futures import ThreadPoolExecutor
-_discovery_pool=ThreadPoolExecutor(max_workers=4,thread_name_prefix='market-scan')
-_discovery_slots=threading.BoundedSemaphore(2)
-def discovery_windows(anchor,config):
-    cap=anchor+config['filters']['end']*86400 if 'end' in config['filters'] else None
-    cuts=[anchor]+[anchor+d for d in (21600,86400,604800) if cap is None or anchor+d<cap]
-    return [(low,cuts[i+1] if i+1<len(cuts) else cap,i+1==len(cuts)) for i,low in enumerate(cuts)]
-def discovery_window_batch(config,window,anchor,cursor,batch,now):
-    found={};scanned=0;pages=0;seen={cursor};page_error=None
-    started=time.monotonic()
-    for _ in range(batch):
-        try:
-            items,next_cursor,count=poly_market_discovery_page(config,cursor,now,window,anchor)
-            if next_cursor and next_cursor in seen:raise ValueError('Repeated market cursor')
-        except Exception as exc:
-            detail='Polymarket discovery page unavailable'
-            if isinstance(exc,ValueError) and str(exc) in ('Polymarket returned non-ascending end dates','Polymarket rejected end-date ordering','Repeated market cursor','Polymarket ignored date bounds'):detail=str(exc)
-            page_error=detail
-            break
-        for item in items:
-            eid=item['event_id']
-            found[eid]=merge_market_discovery(found.get(eid),item)
-        scanned+=count;pages+=1;cursor=next_cursor
-        if not cursor:break
-        seen.add(cursor)
-        if time.monotonic()-started>=6:break
-    return {'items':discovery_sort(list(found.values()),config),'cursor':cursor,'scanned':scanned,'pages':pages,'page_error':page_error}
-@app.get('/api/polymarket/discover-parallel')
-def discover_poly_parallel(filters:str='',state:str='',batch:int=1):
-    import json
-    config=discovery_config(filters,'polymarket');now=time.time()
-    if not discovery_market_mode('',config) or not 1<=batch<=8 or len(state)>16000:raise HTTPException(400,'Invalid parallel search')
+    if len(q)>100 or len(cursor)>8000 or batch!=1:raise HTTPException(400,'Only one discovery page per request is supported')
+    now=time.time();market_mode=discovery_market_mode(q,config)
     try:
-        if state:
-            saved=json.loads(state);anchor=discovery_number(saved['anchor']);cursors=saved['cursors']
-            if anchor is None or not now-86400<=anchor<=now+60:raise ValueError()
-        else:
-            anchor=now;cursors=['']*len(discovery_windows(anchor,config))
-        windows=discovery_windows(anchor,config)
-        if not isinstance(cursors,list) or len(cursors)!=len(windows):raise ValueError()
-        for cursor in cursors:
-            if cursor is not None and (not isinstance(cursor,str) or len(cursor)>3500):raise ValueError()
-    except (ValueError,TypeError,KeyError,OverflowError):raise HTTPException(400,'Invalid parallel cursor')
-    if not _discovery_slots.acquire(blocking=False):raise HTTPException(429,'Parallel search busy; retry shortly')
-    try:
-        futures={i:_discovery_pool.submit(discovery_window_batch,config,window,anchor,cursors[i],batch,now) for i,window in enumerate(windows) if cursors[i] is not None}
-        lanes=[]
-        for i in range(len(windows)):
-            lane=futures[i].result() if i in futures else {'items':[],'cursor':None,'scanned':0,'pages':0,'page_error':None}
-            cursors[i]=lane['cursor'];lanes.append({'index':i,**lane})
-    finally:_discovery_slots.release()
-    next_state=json.dumps({'anchor':anchor,'cursors':cursors},separators=(',',':')) if any(c is not None for c in cursors) else None
-    return {'lanes':lanes,'next_state':next_state,'scanned':sum(l['scanned'] for l in lanes),'pages':sum(l['pages'] for l in lanes),'page_error':next((l['page_error'] for l in lanes if l['page_error']),None)}
+        items,next_cursor,count=poly_discovery_page(q,config,cursor,now)
+        if next_cursor and next_cursor==cursor:raise ValueError('Repeated search page')
+    except HTTPException:raise
+    except Exception as exc:
+        detail='Polymarket discovery page unavailable'
+        if isinstance(exc,ValueError) and str(exc) in ('Polymarket returned non-ascending end dates','Polymarket rejected end-date ordering','Repeated market cursor','Repeated search page'):detail=str(exc)
+        raise HTTPException(502,detail)
+    return {'items':discovery_sort(items,config),'next_cursor':next_cursor,'scanned':count,'pages':1,'page_error':None,'scan_unit':'contracts' if market_mode else 'events'}
 
 @app.get('/api/kraken/discover')
 def discover_kraken(q:str='',filters:str=''):
