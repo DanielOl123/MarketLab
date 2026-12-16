@@ -107,7 +107,7 @@ else:raise AssertionError('stale book accepted')
 assert 'id="useStrategy"' in html and 'id="testStrategy"' in html
 print('ORDER FLOW FORMULA CHECK: passed')
 
-assert 'id="flowObi" type="number" min="50.1" max="100" step="0.1" value="60"' in html and '<option value="900" selected>15 min</option>' in html
+assert 'id="flowObi" type="number" min="0" max="100" step="0.1" value="60"' in html and '<option value="900" selected>15 min</option>' in html
 assert 'id="testStrategy" hidden disabled' in html and 'id="recordFlow" hidden disabled' in html
 assert all('id="'+k+'"' not in html for k in ('flowSpread','flowDepth','flowTrades','flowDirection'))
 print('ORDER FLOW DEFAULTS CHECK: passed')
@@ -134,8 +134,8 @@ with patch.object(flow_module,'flow_market_page',return_value=(outcomes[:2],'',1
     result=flow_scan_page(901,5,.3,'test-cursor',anchor)
     assert result['checked']==2 and result['obi_filtered']==1 and result['candidates']==1
     assert candidate.call_args.args[0][0]['id']=='2'
-assert '72 hours' in html and 'volume-breakout-page' in (static/'strategies.js').read_text()
-assert '$10,000' in html and '$10,000' in (static/'strategies.js').read_text()
+assert 'id="flowExpiry"' in html and 'volume-breakout-page' in (static/'strategies.js').read_text()
+assert 'id="flowVolume"' in html and 'volume_min:String(p.volumeMin)' in (static/'strategies.js').read_text()
 print('72 HOUR AND $10K DAILY VOLUME SCREEN AND OBI FIRST CHECK: passed')
 
 from app import flow_end_date
@@ -224,3 +224,13 @@ with patch.object(flow_module,'flow_market_page',return_value=(outcomes[:2],'',1
     assert result['candidates']==1 and candidate.call_args.args[0][0]['id']=='1'
 assert 'Volume Breakout · Polymarket' in html and 'volume-breakout-page?' in strategy_js
 print('VOLUME BREAKOUT METRICS AND BUY-SIDE SCAN CHECK: passed')
+
+# Configurable breakout inputs and non-default calculations.
+assert 'Polymarket · Ends within 72 hours' not in html
+for field in ('flowExpiry','flowVolume','flowBaseline','flowCvdCandles','flowMinTrades','flowMaxTradeShare'):
+    assert 'id="'+field+'"' in html and field in strategy_js
+custom=breakout_metrics(trades,'1',end,900,2,2)
+assert custom['rvol']==3 and custom['cvd_deltas']==[10,30]
+with patch.object(flow_module,'get',return_value={'markets':mock_markets,'next_cursor':'next'}):
+    custom_outcomes,_,_,_=flow_market_page(anchor=anchor,expiry_hours=1,volume_min=9999)
+    assert {m['id'] for m in custom_outcomes}=={'1','2','9','10'}
