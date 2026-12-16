@@ -226,7 +226,7 @@ let frame=0;function redraw(){if(!frame)frame=requestAnimationFrame(()=>{frame=0
 window.addEventListener('pagehide',saveChartView);document.addEventListener('visibilitychange',()=>{if(document.hidden)saveChartView()});
 function zoomX(f,anchor=1){if(!rows.length)return;const old=view.count,n=clamp(old*f,Math.min(5,rows.length),rows.length),a=clamp(anchor,0,1),point=view.right-old*(1-a);view.count=n;view.right=clamp(point+n*(1-a),n,rows.length);crosshair=null;redraw()}
 function zoomY(f,anchor=.5){if(!rows.length||!metrics)return;const old=view.span,span=clamp(old*f,Math.max(Math.abs(view.center)*1e-10,1e-10),Math.max(old,Math.abs(view.center),1)*1e6),a=clamp(anchor,0,1),price=view.center+old*(.5-a);view.center=price-span*(.5-a);view.span=span;view.autoY=false;crosshair=null;redraw()}
-$('xin').onclick=()=>zoomX(.75);$('xout').onclick=()=>zoomX(1.33);$('yin').onclick=()=>zoomY(.75);$('yout').onclick=()=>zoomY(1.33);$('fitY').onclick=()=>{view.autoY=true;redraw()};$('latest').onclick=()=>{view.right=rows.length;crosshair=null;redraw()};$('auto').onclick=()=>{resetView();paneViews.clear();crosshair=null;redraw()};$('chartType').onchange=()=>{store('chartType',$('chartType').value);refreshLabel();redraw()};
+$('xin').onclick=()=>zoomX(.75);$('xout').onclick=()=>zoomX(1.33);$('yin').onclick=()=>zoomY(.75);$('yout').onclick=()=>zoomY(1.33);$('fitY').onclick=()=>{view.autoY=true;redraw()};$('auto').onclick=()=>{resetView();paneViews.clear();crosshair=null;redraw()};$('chartType').onchange=()=>{store('chartType',$('chartType').value);refreshLabel();redraw()};
 
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
 

@@ -133,3 +133,6 @@ assert 'function formatEndDate(value)' in js and 'dateStyle:' not in js
 assert 'function normalizedChartOrder(' in js and 'function moveChart(' in js and 'function saveChartOrder(' in js
 assert 'p.style.order=String(index*4)' in js and 'mainChartOrder' in html
 print('DATE FORMAT AND CHART ORDER CHECK: passed')
+
+assert 'id="latest"' not in html and "$('latest')" not in js
+print('LATEST BUTTON REMOVAL CHECK: passed')
