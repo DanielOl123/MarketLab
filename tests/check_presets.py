@@ -205,3 +205,23 @@ bar_renderer=next(line for line in js.splitlines() if line.startswith('if(main&&
 assert 'ctx.fillRect(x(i)-width/2,top,width,height)' in bar_renderer
 assert 'strokeRect' not in bar_renderer and 'ctx.arc' not in bar_renderer and 'quote_preview' not in bar_renderer
 print('UNIFORM CURRENT AND HISTORICAL CANDLE STYLE CHECK: passed')
+
+from app import discovery_config,poly_discovery_contracts,discover_poly,discover_kraken
+import json
+cfg=json.dumps({'filters':{'volume':10000,'price':[30,50]},'sort':'price','direction':'asc'})
+event={**sample_event,'markets':[{**sample_event['markets'][0],'volume24hr':20000,'liquidity':5000,'spread':0.01},{**sample_event['markets'][1],'volume24hr':100}]}
+found=poly_discovery_contracts(event,discovery_config(cfg,'polymarket'))
+assert len(found)==1 and len(found[0]['positions'])==1 and found[0]['positions'][0]['id']=='111'
+with patch('app.get',return_value={'events':[event],'next_cursor':'next'}):
+    result=discover_poly('',cfg,'')
+    assert result['next_cursor']=='next' and result['items'][0]['match_count']==1
+with patch('app.get',return_value={'events':[event],'pagination':{'hasMore':True}}):
+    assert discover_poly('example',cfg,'2')['next_cursor']=='3'
+with patch('app.get',return_value=event):
+    assert len(get_poly_event('123',cfg)['contracts'][0]['positions'])==1
+with patch('app.kraken_pairs',return_value=pairs),patch('app.kraken_price_context',return_value=(ticks,rates)):
+    result=discover_kraken('',json.dumps({'filters':{'category':'USDC'},'sort':'price','direction':'asc'}))
+    assert result and all(x['quote_unit']=='USDC' for x in result)
+assert 'id="filtersToggle"' in html and 'id="sortToggle"' in html and 'id="discoverSearch"' in html
+assert 'function searchPolyDiscovery(' in js and 'discovery-v1-' in js and 'function discoveryPayload(' in js
+print('INDEPENDENT FILTERS AND PAGINATED DISCOVERY CHECK: passed')

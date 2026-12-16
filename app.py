@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.36')
+app=FastAPI(title='MarketLab',version='0.9.37')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -484,15 +484,182 @@ def search_poly_events(q:str=Query(default='',max_length=100)):
     except Exception:raise HTTPException(502,'Polymarket event search unavailable')
 
 @app.get('/api/polymarket/event/{event_id}')
-def get_poly_event(event_id:str):
+def get_poly_event(event_id:str,filters:str=''):
     if not event_id.isdigit() or len(event_id)>30:raise HTTPException(400,'Invalid event')
     try:
         event=get('https://gamma-api.polymarket.com/events/'+event_id)
         summary=poly_event_summary(event)
         if not summary:return {'event_id':event_id,'label':str(event.get('title') or 'Event'),'closed':True,'contracts':[]}
         if summary['event_id']!=event_id:raise ValueError('Event mismatch')
-        return {**summary,'contracts':poly_event_contracts(event)}
+        return {**summary,'contracts':poly_discovery_contracts(event,discovery_config(filters,'polymarket')) if filters else poly_event_contracts(event)}
+    except HTTPException:raise
     except Exception:raise HTTPException(502,'Polymarket event positions unavailable')
+
+
+# Discovery snapshots are separate from live chart quotes.
+DISCOVERY_FIELDS={'polymarket':{'category','volume','liquidity','end','price','spread','change'},'kraken':{'category','volume','price','spread'},'ibkr':set()}
+DISCOVERY_SORT={'polymarket':{'volume','liquidity','end','price','spread','change','newest','name'},'kraken':{'volume','price','spread','name'},'ibkr':{'name'}}
+def discovery_number(value):
+    if isinstance(value,bool) or value is None or value=='':return None
+    try:
+        v=float(value)
+        return v if math.isfinite(v) else None
+    except (ValueError,TypeError,OverflowError):return None
+def discovery_time(value):
+    if not isinstance(value,str):return None
+    try:
+        d=datetime.fromisoformat(value.replace('Z','+00:00'))
+        if d.tzinfo is None:
+            if len(value)!=10:return None
+            d=d.replace(tzinfo=timezone.utc)
+        return d.timestamp()
+    except (ValueError,OverflowError):return None
+def discovery_config(raw,source):
+    import json
+    try:
+        if len(raw)>4000:raise ValueError()
+        data=json.loads(raw or '{}')
+        if not isinstance(data,dict):raise ValueError()
+        filters=data.get('filters',{})
+        if not isinstance(filters,dict) or not set(filters)<=DISCOVERY_FIELDS[source]:raise ValueError()
+        result={}
+        for key,value in filters.items():
+            if key=='category':
+                if not isinstance(value,str) or not value or len(value)>80:raise ValueError()
+                if value.lower()!='all':result[key]=value.lower()
+            elif key=='price':
+                if not isinstance(value,list) or len(value)!=2:raise ValueError()
+                low,high=map(discovery_number,value)
+                if low is None or high is None or low<0 or high<low or (source=='polymarket' and high>100):raise ValueError()
+                result[key]=[low,high]
+            else:
+                number=discovery_number(value)
+                if number is None or number<0 or (key=='end' and number==0):raise ValueError()
+                result[key]=number
+        sort=data.get('sort','name' if source=='ibkr' else 'volume')
+        direction=data.get('direction','desc')
+        if sort not in DISCOVERY_SORT[source] or direction not in ('asc','desc'):raise ValueError()
+        return {'filters':result,'sort':sort,'direction':direction}
+    except (ValueError,TypeError,KeyError):raise HTTPException(400,'Invalid filter or sort settings')
+def discovery_categories(event,market):
+    values=set()
+    for obj in (event,market):
+        for key in ('category','subcategory'):
+            v=obj.get(key)
+            if isinstance(v,str):values.add(v.lower().strip())
+        for key in ('tags','categories'):
+            for tag in obj.get(key) or []:
+                if isinstance(tag,dict):
+                    for k in ('label','slug'):
+                        if isinstance(tag.get(k),str):values.add(tag[k].lower().strip())
+                elif isinstance(tag,str):values.add(tag.lower().strip())
+    return values
+CATEGORY_ALIASES={'sports':{'sports','sport'},'politics':{'politics','political'},'crypto':{'crypto','cryptocurrency','cryptocurrencies'},'economics':{'economics','economy','finance','business'},'technology':{'technology','tech'},'science':{'science'},'entertainment':{'entertainment','pop culture','pop-culture','culture'}}
+def metric_matches(metrics,filters,now):
+    for k,target in filters.items():
+        v=metrics.get(k)
+        if k=='category':
+            if not (set(v or []) & CATEGORY_ALIASES.get(target,{target})):return False
+        elif v is None:return False
+        elif k=='price':
+            if not target[0]<=v<=target[1]:return False
+        elif k=='end':
+            if not now<=v<=now+target*86400:return False
+        elif k=='spread':
+            if v>target:return False
+        elif v<target:return False
+    return True
+def discovery_sort(items,config,key=lambda x:x.get('sort_value')):
+    known=[x for x in items if key(x) is not None]
+    unknown=[x for x in items if key(x) is None]
+    return sorted(known,key=key,reverse=config['direction']=='desc')+unknown
+def poly_discovery_contracts(event,config,now=None):
+    if now is None:now=time.time()
+    contracts=poly_event_contracts(event)
+    raw={str(m.get('id') or m.get('conditionId') or (m.get('clobTokenIds') or [''])[0]):m for m in event.get('markets') or [] if isinstance(m,dict)}
+    # Match the normalized market by ID, condition or token when IDs are absent.
+    def raw_for(contract):
+        m=raw.get(contract['market_id'])
+        if m is not None:return m
+        for candidate in event.get('markets') or []:
+            if not isinstance(candidate,dict):continue
+            import json
+            tokens=candidate.get('clobTokenIds') or []
+            try:
+                if isinstance(tokens,str):tokens=json.loads(tokens)
+                if tokens and str(tokens[0])==contract['market_id']:return candidate
+            except (TypeError,ValueError):pass
+        return {}
+    result=[]
+    for contract in contracts:
+        m=raw_for(contract)
+        spread=discovery_number(m.get('spread'))
+        if spread is None:
+            bid,ask=discovery_number(m.get('bestBid')),discovery_number(m.get('bestAsk'))
+            if bid is not None and ask is not None and 0<=bid<=ask<=1:spread=ask-bid
+        if spread is not None and not 0<=spread<=1:spread=None
+        change=discovery_number(m.get('oneDayPriceChange'))
+        volume=discovery_number(m.get('volume24hr',m.get('volume_24hr')))
+        liquidity=discovery_number(m.get('liquidityNum',m.get('liquidity')))
+        common={'category':discovery_categories(event,m),'volume':volume,'liquidity':liquidity,'end':discovery_time(poly_end_date(m)),'spread':spread*100 if spread is not None else None,'change':abs(change)*100 if change is not None else None,'newest':discovery_time(m.get('createdAt'))}
+        positions=[]
+        for pos in contract['positions']:
+            metrics={**common,'price':pos['price']*100 if pos['price'] is not None else None}
+            if not metric_matches(metrics,config['filters'],now):continue
+            value=pos['label'].lower() if config['sort']=='name' else metrics.get(config['sort'])
+            positions.append({**pos,'sort_value':value})
+        if positions:
+            positions=discovery_sort(positions,config)
+            result.append({**contract,'positions':positions,'sort_value':positions[0]['sort_value']})
+    return discovery_sort(result,config)
+@app.get('/api/polymarket/discover')
+def discover_poly(q:str='',filters:str='',cursor:str=''):
+    config=discovery_config(filters,'polymarket')
+    if len(q)>100 or len(cursor)>2000:raise HTTPException(400,'Invalid discovery request')
+    try:
+        if q.strip():
+            page=int(cursor or '1')
+            if page<1:raise ValueError('Invalid page')
+            data=get('https://gamma-api.polymarket.com/public-search',{'q':q.strip(),'limit_per_type':50,'page':page,'search_profiles':'false','search_tags':'false'})
+            events=data.get('events') or []
+            pagination=data.get('pagination') or {}
+            next_cursor=str(page+1) if pagination.get('hasMore') and events else None
+        else:
+            params={'closed':'false','limit':100,'order':'id','ascending':'true'}
+            if cursor:params['after_cursor']=cursor
+            data=get('https://gamma-api.polymarket.com/events/keyset',params)
+            events=data['events'];next_cursor=data.get('next_cursor') or None
+        result=[]
+        for event in events:
+            summary=poly_event_summary(event)
+            if not summary:continue
+            contracts=poly_discovery_contracts(event,config)
+            if not contracts:continue
+            result.append({**summary,'match_count':sum(len(c['positions']) for c in contracts),'sort_value':summary['label'].lower() if config['sort']=='name' else contracts[0]['sort_value']})
+        return {'items':discovery_sort(result,config),'next_cursor':next_cursor,'scanned':len(events)}
+    except HTTPException:raise
+    except Exception:raise HTTPException(502,'Polymarket discovery page unavailable')
+@app.get('/api/kraken/discover')
+def discover_kraken(q:str='',filters:str=''):
+    config=discovery_config(filters,'kraken')
+    if len(q)>100:raise HTTPException(400,'Invalid search')
+    try:
+        pairs=kraken_pairs(int(time.time()//300));ticks,rates=kraken_price_context(int(time.time()//5))
+        normalize=lambda v:''.join(c for c in v.upper().replace('XBT','BTC') if c.isalnum())
+        term=normalize(q);result=[]
+        for pair in pairs:
+            if term and term not in normalize(pair['label']) and term not in normalize(pair['id']):continue
+            item=kraken_result(pair,ticks,rates)
+            tick=ticks.get(pair['ticker_key']) or ticks.get(pair['id']) or {}
+            bid=discovery_number((tick.get('b') or [None])[0]);ask=discovery_number((tick.get('a') or [None])[0])
+            spread=(ask-bid)/((ask+bid)/2)*100 if bid is not None and ask is not None and 0<bid<=ask else None
+            category=pair['quote_unit'].lower()
+            metrics={'category':{category,'other' if category not in ('usdc','usd','eur') else category},'volume':item['volume24h'],'price':item['price'],'spread':spread}
+            if not metric_matches(metrics,config['filters'],time.time()):continue
+            result.append({**item,'sort_value':item['label'].lower() if config['sort']=='name' else metrics.get(config['sort'])})
+        return discovery_sort(result,config)
+    except HTTPException:raise
+    except Exception:raise HTTPException(502,'Kraken discovery unavailable')
 
 import re, logging
 log=logging.getLogger('uvicorn.error')
