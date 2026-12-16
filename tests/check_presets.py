@@ -151,7 +151,7 @@ assert 'function startQuotePolling()' in js and '1000-(Date.now()-started)' in j
 assert 'function stopQuotePolling()' in js and 'liveQuoteStamp' in js
 assert 'class="chartright"' in html and 'class="chartidentity"' in html
 assert 'indicatorAvailability' not in html and 'indicatorAvailability' not in js
-assert 'timeMode=false' in js and 'partialLast&&i===rows.length-1' in js
+assert 'timeMode=false' in js and 'partialLast=!!j.partial_last' in js
 print('INDEPENDENT LIVE QUOTE, UNIFIED CANDLES AND HEADER CHECK: passed')
 
 from app import live_kraken_quote, live_ibkr_quote
@@ -200,3 +200,8 @@ assert '.watch{display:flex;flex-direction:column;min-height:120px}' in watch_cs
 assert '.watch #saveWatch{margin-top:auto;flex-shrink:0}' in watch_css
 assert 'watchlist:empty+#saveWatch' not in watch_css
 print('WATCHLIST BOTTOM ALIGNMENT CHECK: passed')
+
+bar_renderer=next(line for line in js.splitlines() if line.startswith('if(main&&bars){const width='))
+assert 'ctx.fillRect(x(i)-width/2,top,width,height)' in bar_renderer
+assert 'strokeRect' not in bar_renderer and 'ctx.arc' not in bar_renderer and 'quote_preview' not in bar_renderer
+print('UNIFORM CURRENT AND HISTORICAL CANDLE STYLE CHECK: passed')
