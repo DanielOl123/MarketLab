@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.22')
+app=FastAPI(title='MarketLab',version='0.9.23')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -866,10 +866,10 @@ def flow_end_date(m):
         except (ValueError,TypeError,OverflowError,OSError):continue
     return None,None
 
-def flow_market_page(cursor='',anchor=0):
+def flow_market_page(cursor='',anchor=0,expiry_hours=72,volume_min=_FLOW_VOLUME_MIN):
     import json
     anchor=anchor or int(time.time())
-    cutoff=anchor+_FLOW_EXPIRY_SECONDS
+    cutoff=anchor+expiry_hours*3600
     params={'closed':'false','order':'endDate','ascending':'true','limit':_FLOW_PAGE_SIZE,
             'end_date_min':datetime.fromtimestamp(anchor,timezone.utc).isoformat(),
             'end_date_max':datetime.fromtimestamp(cutoff,timezone.utc).isoformat()}
@@ -883,7 +883,7 @@ def flow_market_page(cursor='',anchor=0):
         end_time,end_date=flow_end_date(m)
         if end_time is None or not anchor<end_time<=cutoff:continue
         vol=flow_market_volume(m)
-        if vol is None or vol<_FLOW_VOLUME_MIN:continue
+        if vol is None or vol<volume_min:continue
         condition=str(m.get('conditionId') or '')
         try:
             tokens=m.get('clobTokenIds') or [];labels=m.get('outcomes') or []
@@ -929,7 +929,7 @@ def flow_candidate_group(group,window,books,threshold):
     return rows,missing
 
 
-# Volume Breakout uses 21 closed 15-minute buckets, with actual executions only.
+# Volume Breakout uses configurable closed time buckets, with actual executions only.
 _BREAKOUT_WINDOW=900
 _BREAKOUT_BASELINE=20
 _BREAKOUT_PAGES=20
@@ -960,12 +960,13 @@ def breakout_trade_history(condition,start):
         if not nxt or (stamps and min(stamps)<start):return items
         if nxt==cursor:raise ValueError('Repeated trade cursor')
         cursor=nxt
-    raise ValueError('Incomplete 21-candle trade history: scan limit reached')
+    raise ValueError('Incomplete required trade history: scan limit reached')
 
-def breakout_metrics(items,token,end,window=_BREAKOUT_WINDOW):
+def breakout_metrics(items,token,end,window=_BREAKOUT_WINDOW,baseline_period=_BREAKOUT_BASELINE,cvd_candles=3):
     """end is an exclusive, aligned candle boundary. Volume is measured in shares."""
-    start=end-(_BREAKOUT_BASELINE+1)*window
-    candles=[{'volume':0.,'delta':0.,'trades':0,'max_size':0.,'close':None,'last_time':-1} for _ in range(_BREAKOUT_BASELINE+1)]
+    bucket_count=max(baseline_period+1,cvd_candles)
+    start=end-bucket_count*window
+    candles=[{'volume':0.,'delta':0.,'trades':0,'max_size':0.,'close':None,'last_time':-1} for _ in range(bucket_count)]
     for item in items:
         if str(item.get('token_id') or item.get('asset'))!=token:continue
         ts=flow_timestamp(item.get('timestamp'))
@@ -979,23 +980,23 @@ def breakout_metrics(items,token,end,window=_BREAKOUT_WINDOW):
         c['trades']+=1;c['max_size']=max(c['max_size'],size)
         # API pages arrive newest first; keep the first execution at equal timestamps.
         if ts>c['last_time']:c['last_time']=ts;c['close']=price
-    last=candles[-1];baseline=sum(c['volume'] for c in candles[:-1])/_BREAKOUT_BASELINE
-    prior=next((c['close'] for c in reversed(candles[:-1]) if c['close'] is not None),None)
+    last=candles[-1];baseline=sum(c['volume'] for c in candles[-baseline_period-1:-1])/baseline_period
+    prior=next((c['close'] for c in reversed(candles[-baseline_period-1:-1]) if c['close'] is not None),None)
     return {'rvol':last['volume']/baseline if baseline>0 else None,
             'price_change':last['close']-prior if last['close'] is not None and prior is not None else None,
-            'cvd_deltas':[c['delta'] for c in candles[-3:]],
+            'cvd_deltas':[c['delta'] for c in candles[-cvd_candles:]],
             'cvd':last['delta'],'cvd_ratio':last['delta']/last['volume'] if last['volume'] else None,
             'trade_volume':last['volume'],'trades':last['trades'],
             'max_trade_share':last['max_size']/last['volume'] if last['volume'] else None,
             'baseline_volume':baseline,'trade_end':end}
 
-def breakout_candidate_group(group,window,books,threshold):
+def breakout_candidate_group(group,window,books,threshold,baseline_period=_BREAKOUT_BASELINE,cvd_candles=3):
     now=int(time.time());end=now-now%window;condition=group[0]['condition']
-    items=breakout_trade_history(condition,end-(_BREAKOUT_BASELINE+1)*window)
+    items=breakout_trade_history(condition,end-max(baseline_period+1,cvd_candles)*window)
     rows=[];missing=0
     for m in group:
         try:
-            stats=breakout_metrics(items,m['id'],end,window)
+            stats=breakout_metrics(items,m['id'],end,window,baseline_period,cvd_candles)
             depth=books[m['id']];observed=time.time()
             if observed-depth['book_time']>120:raise ValueError('Stale book')
             if stats['rvol'] is None or stats['price_change'] is None:continue
@@ -1003,29 +1004,29 @@ def breakout_candidate_group(group,window,books,threshold):
         except (ValueError,TypeError,KeyError):missing+=1
     return rows,missing
 
-def flow_scan_page(window,levels,threshold,cursor,anchor=0,breakout=False):
+def flow_scan_page(window,levels,threshold,cursor,anchor=0,breakout=False,expiry_hours=72,volume_min=_FLOW_VOLUME_MIN,baseline_period=_BREAKOUT_BASELINE,cvd_candles=3):
     anchor=anchor or int(time.time())
-    key=(window,levels,threshold,cursor,anchor,breakout)
+    key=(window,levels,threshold,cursor,anchor,breakout,expiry_hours,volume_min,baseline_period,cvd_candles)
     with _flow_page_lock:
         cached=_flow_page_cache.get(key)
         if cached and time.monotonic()-cached[0]<20:return cached[1]
-        outcomes,nxt,contracts,invalid=flow_market_page(cursor,anchor)
+        outcomes,nxt,contracts,invalid=flow_market_page(cursor,anchor,expiry_hours,volume_min)
         books,skipped=flow_batch_books(outcomes,levels)
         grouped={};filtered=0
         for m in outcomes:
             b=books.get(m['id'])
             if not b:continue
-            if (b['obi']<threshold or b['obi']<=0) if breakout else (abs(b['obi'])<threshold or b['obi']==0):filtered+=1;continue
+            if (b['obi']+1e-9<threshold) if breakout else (abs(b['obi'])<threshold or b['obi']==0):filtered+=1;continue
             grouped.setdefault(m['condition'],[]).append(m)
         rows=[]
         with ThreadPoolExecutor(max_workers=8) as pool:
-            jobs={pool.submit(breakout_candidate_group if breakout else flow_candidate_group,g,window,books,threshold):len(g) for g in grouped.values()}
+            jobs={pool.submit(breakout_candidate_group,g,window,books,threshold,baseline_period,cvd_candles) if breakout else pool.submit(flow_candidate_group,g,window,books,threshold):len(g) for g in grouped.values()}
             for job in as_completed(jobs):
                 try:
                     valid,missing=job.result();rows.extend(valid);skipped+=missing
                 except Exception as exc:
                     skipped+=jobs[job];log.info('ORDER FLOW candidate skipped: %s',safe_upstream_error(exc))
-        result={'rows':rows,'checked':len(outcomes),'contracts':contracts,'invalid_contracts':invalid,'skipped':skipped,'obi_filtered':filtered,'candidates':sum(map(len,grouped.values())),'next_cursor':nxt,'updated':int(time.time()),'expiry_hours':72,'volume_min':_FLOW_VOLUME_MIN}
+        result={'rows':rows,'checked':len(outcomes),'contracts':contracts,'invalid_contracts':invalid,'skipped':skipped,'obi_filtered':filtered,'candidates':sum(map(len,grouped.values())),'next_cursor':nxt,'updated':int(time.time()),'expiry_hours':expiry_hours,'volume_min':volume_min}
         _flow_page_cache[key]=(time.monotonic(),result)
         while len(_flow_page_cache)>12:del _flow_page_cache[next(iter(_flow_page_cache))]
         log.info('ORDER FLOW PAGE: contracts=%d checked=%d obi_candidates=%d valid=%d skipped=%d more=%s',contracts,len(outcomes),result['candidates'],len(rows),skipped,bool(nxt))
@@ -1040,9 +1041,10 @@ def strategy_order_flow_page(window:int=Query(default=900,ge=60,le=1800),levels:
         raise HTTPException(502,'Market scan page unavailable; results may be incomplete')
 
 @app.get('/api/strategies/volume-breakout-page')
-def strategy_volume_breakout_page(levels:int=Query(default=5,ge=1,le=20),obi:float=Query(default=.2,ge=0,le=1),cursor:str=Query(default='',max_length=4096),anchor:int=Query(default=0,ge=0)):
+def strategy_volume_breakout_page(levels:int=Query(default=5,ge=1,le=20),obi:float=Query(default=.2,ge=-1,le=1),cursor:str=Query(default='',max_length=4096),anchor:int=Query(default=0,ge=0),window:int=Query(default=900,ge=60,le=1800),expiry_hours:int=Query(default=72,ge=1,le=720),volume_min:float=Query(default=10000,ge=0,le=1e12),baseline_period:int=Query(default=20,ge=1,le=100),cvd_candles:int=Query(default=3,ge=1,le=100)):
     if anchor and not time.time()-86400<=anchor<=time.time()+300:raise HTTPException(400,'Invalid scan start time')
-    try:return flow_scan_page(_BREAKOUT_WINDOW,levels,obi,cursor,anchor,breakout=True)
+    if window not in (60,300,900,1800):raise HTTPException(400,'Unsupported breakout timeframe')
+    try:return flow_scan_page(window,levels,obi,cursor,anchor,breakout=True,expiry_hours=expiry_hours,volume_min=volume_min,baseline_period=baseline_period,cvd_candles=cvd_candles)
     except Exception as exc:
         log.warning('VOLUME BREAKOUT page failed: %s',safe_upstream_error(exc))
         raise HTTPException(502,'Volume Breakout scan page unavailable; results may be incomplete')
