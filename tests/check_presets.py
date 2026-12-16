@@ -276,7 +276,7 @@ with patch('app.get',side_effect=[{'events':[event],'pagination':{'hasMore':True
     result=discover_poly('example',cfg,'2',4)
     assert result['pages']==2 and result['next_cursor'] is None and len(result['items'])==2
     assert upstream.call_args_list[1].args[1]['page']==3
-assert "batch:first?'1':'4'" in js and 'controller.signal' in js and 'if(first||data.items.length)showDiscoveryEvents' in js
+assert "batch:first?'1':'8'" in js and 'controller.signal' in js and 'if(first||data.items.length)showDiscoveryEvents' in js
 print('BATCHED DISCOVERY AND CURSOR CONTINUITY CHECK: passed')
 
 # API-level end-date ordering, cursor continuity, event grouping and regression detection.
@@ -310,3 +310,22 @@ with patch('app.get',return_value=dated_market(35,'Standalone','2026-12-17T12:00
     assert len(get_poly_event('m-35',end_cfg)['contracts'])==1
 assert 'mergeDiscoveryEvent(found.get(item.event_id),item)' in js
 print('UPSTREAM MARKET END ORDER AND GROUPED CURSOR CHECK: passed')
+
+# Speed optimizations preserve exact matches and skip decoding rejected markets.
+from app import poly_discovery_prefilter,poly_discovery_spread,poly_discovery_volume
+cfg_fast=discovery_config(end_cfg,'polymarket')
+assert poly_discovery_prefilter(early,cfg_fast,fixed_now,fixed_now+86400)
+assert not poly_discovery_prefilter(low,cfg_fast,fixed_now,fixed_now+86400)
+assert poly_discovery_spread({'bestBid':0.47,'bestAsk':0.50})==3.0
+assert poly_discovery_volume({'volumeNum':100000}) is None
+assert not poly_discovery_prefilter({'volumeNum':100000,'spread':.01},cfg_fast,fixed_now,fixed_now+86400)
+from app import poly_discovery_contracts as full_match
+with patch('app.get',return_value={'markets':[low,early]}),patch('app.time.time',return_value=fixed_now),patch('app.poly_discovery_contracts',wraps=full_match) as matcher:
+    fast=discover_poly('',end_cfg,'',8)
+    assert fast['scanned']==2 and fast['items'][0]['event_id']=='123' and matcher.call_count==1
+pages=[{'markets':[with_parent(dated_market(100+i,'Match '+str(i),'2026-12-17T12:00:00Z',6500,.02),100+i)],'next_cursor':str(i+1) if i<7 else None} for i in range(8)]
+with patch('app.get',side_effect=pages),patch('app.time.time',return_value=fixed_now):
+    fast=discover_poly('',end_cfg,'',8)
+    assert fast['pages']==8 and fast['scanned']==8 and len(fast['items'])==8 and fast['next_cursor'] is None
+assert 'rendered=new Map()' in js and 'entry.signature!==signature' in js and 'root.insertBefore(entry.node,anchor)' in js
+print('FAST PREFILTER EIGHT-PAGE BATCH AND REUSED RESULT ROWS CHECK: passed')

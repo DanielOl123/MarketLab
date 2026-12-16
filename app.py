@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.42')
+app=FastAPI(title='MarketLab',version='0.9.43')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -591,6 +591,30 @@ def discovery_sort(items,config,key=lambda x:x.get('sort_value')):
     known=[x for x in items if key(x) is not None]
     unknown=[x for x in items if key(x) is None]
     return sorted(known,key=key,reverse=config['direction']=='desc')+unknown
+def poly_discovery_volume(m):
+    return discovery_number(m.get('volume24hr',m.get('volume_24hr')))
+def poly_discovery_spread(m):
+    spread=discovery_number(m.get('spread'))
+    if spread is None:
+        bid,ask=discovery_number(m.get('bestBid')),discovery_number(m.get('bestAsk'))
+        if bid is not None and ask is not None and 0<=bid<=ask<=1:spread=ask-bid
+    if spread is not None and not 0<=spread<=1:spread=None
+    return round(spread*100,10) if spread is not None else None
+def poly_discovery_prefilter(m,config,now,end):
+    # The exact same metrics and thresholds as the full matcher, not total lifetime volume.
+    filters=config['filters']
+    if 'volume' in filters:
+        volume=poly_discovery_volume(m)
+        if volume is None or volume<filters['volume']:return False
+    if 'spread' in filters:
+        spread=poly_discovery_spread(m)
+        if spread is None or spread>filters['spread']:return False
+    if 'liquidity' in filters:
+        liquidity=discovery_number(m.get('liquidityNum',m.get('liquidity')))
+        if liquidity is None or liquidity<filters['liquidity']:return False
+    if 'end' in filters and not now<=end<=now+filters['end']*86400:return False
+    return True
+
 def poly_discovery_contracts(event,config,now=None):
     if now is None:now=time.time()
     contracts=poly_event_contracts(event)
@@ -611,15 +635,11 @@ def poly_discovery_contracts(event,config,now=None):
     result=[]
     for contract in contracts:
         m=raw_for(contract)
-        spread=discovery_number(m.get('spread'))
-        if spread is None:
-            bid,ask=discovery_number(m.get('bestBid')),discovery_number(m.get('bestAsk'))
-            if bid is not None and ask is not None and 0<=bid<=ask<=1:spread=ask-bid
-        if spread is not None and not 0<=spread<=1:spread=None
+        spread=poly_discovery_spread(m)
         change=discovery_number(m.get('oneDayPriceChange'))
-        volume=discovery_number(m.get('volume24hr',m.get('volume_24hr')))
+        volume=poly_discovery_volume(m)
         liquidity=discovery_number(m.get('liquidityNum',m.get('liquidity')))
-        common={'category':discovery_categories(event,m),'volume':volume,'liquidity':liquidity,'end':discovery_time(poly_end_date(m)),'spread':round(spread*100,10) if spread is not None else None,'change':abs(change)*100 if change is not None else None,'newest':discovery_time(m.get('createdAt'))}
+        common={'category':discovery_categories(event,m),'volume':volume,'liquidity':liquidity,'end':discovery_time(poly_end_date(m)),'spread':spread,'change':abs(change)*100 if change is not None else None,'newest':discovery_time(m.get('createdAt'))}
         # Earliest-end ranking must not prioritize contracts whose scheduled end has passed.
         if config['sort']=='end' and config['direction']=='asc' and (common['end'] is None or common['end']<=now):continue
         snapshot={'volume24h':volume if volume is not None and volume>=0 else None,'spread_cents':common['spread'],'end_date':poly_end_date(m)}
@@ -669,6 +689,7 @@ def poly_market_discovery_page(config,cursor,now):
             if last is not None and end<last:raise ValueError('Polymarket returned non-ascending end dates')
             last=end
         if not poly_tradeable(m) or end is None or end<=now:continue
+        if not poly_discovery_prefilter(m,config,now,end):continue
         parents=m.get('events') or []
         if not isinstance(parents,list):raise ValueError('Invalid market events')
         # Preserve event grouping; the same market may belong to more than one event.
@@ -716,7 +737,7 @@ def poly_discovery_page(q,config,cursor,now):
 @app.get('/api/polymarket/discover')
 def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1):
     config=discovery_config(filters,'polymarket')
-    if len(q)>100 or len(cursor)>8000 or not 1<=batch<=4:raise HTTPException(400,'Invalid discovery request')
+    if len(q)>100 or len(cursor)>8000 or not 1<=batch<=8:raise HTTPException(400,'Invalid discovery request')
     found={};scanned=0;pages=0;seen={cursor};page_error=None
     started=time.monotonic();now=time.time();market_mode=discovery_market_mode(q,config)
     # Cursor pages must be fetched in sequence. Batch them on the server to avoid browser round trips.
@@ -738,7 +759,7 @@ def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1):
         if not cursor:break
         seen.add(cursor)
         # Keep each batch short and let the browser stop before requesting more pages.
-        if time.monotonic()-started>=4:break
+        if time.monotonic()-started>=6:break
     return {'items':discovery_sort(list(found.values()),config),'next_cursor':cursor,'scanned':scanned,'pages':pages,'page_error':page_error,'scan_unit':'contracts' if market_mode else 'events'}
 @app.get('/api/kraken/discover')
 def discover_kraken(q:str='',filters:str=''):
