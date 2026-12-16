@@ -196,7 +196,7 @@ with patch('app.get',return_value=closed_event):
 print('ACTIVE TRADEABLE EVENT SEARCH CHECK: passed')
 
 watch_css=Path('static/style.css').read_text()
-assert '.watch{display:flex;flex-direction:column;min-height:120px}' in watch_css
+assert '.watch{display:flex;flex-direction:column;min-height:0}' in watch_css
 assert '.watch #saveWatch{margin-top:auto;flex-shrink:0}' in watch_css
 assert 'watchlist:empty+#saveWatch' not in watch_css
 print('WATCHLIST BOTTOM ALIGNMENT CHECK: passed')
@@ -225,3 +225,10 @@ with patch('app.kraken_pairs',return_value=pairs),patch('app.kraken_price_contex
 assert 'id="filtersToggle"' in html and 'id="sortToggle"' in html and 'id="discoverSearch"' in html
 assert 'function searchPolyDiscovery(' in js and 'discovery-v1-' in js and 'function discoveryPayload(' in js
 print('INDEPENDENT FILTERS AND PAGINATED DISCOVERY CHECK: passed')
+
+assert '.watch:has(#watchlist:empty){align-self:start}' in watch_css
+assert '.watch:has(#watchlist:empty) #saveWatch{margin-top:0}' in watch_css
+assert html.index('data-block="chart"') < html.index('id="tfToggle"') < html.index('data-block="watch"')
+assert html.count('id="interval"') == 1 and html.count('id="tfToggle"') == 1
+assert '.charttools>.tfwrap>.tfmenu{position:absolute' in watch_css
+print('COMPACT EMPTY WATCHLIST AND CHART TIMEFRAME CHECK: passed')
