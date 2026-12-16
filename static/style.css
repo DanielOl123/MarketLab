@@ -43,3 +43,5 @@
 .watch:has(#watchlist:empty){align-self:start}.watch:has(#watchlist:empty) #saveWatch{margin-top:0}.watch:has(#watchlist:empty)>.heading{margin-bottom:8px}
 .marketcontrols,.embedded .marketcontrols{grid-template-columns:minmax(105px,155px) minmax(0,1fr);align-items:end}.marketcontrols>.searchwrap,.embedded .marketcontrols>.searchwrap{grid-row:1;grid-column:2;min-width:0}.charttools>.tfwrap{position:relative;grid-row:auto;grid-column:auto;flex:0 0 auto;min-width:66px}.charttools>.tfwrap>button{margin-top:0;text-align:center}.charttools>.tfwrap>.tfmenu{position:absolute;top:100%;right:0;width:min(280px,calc(100vw - 36px));min-width:0;max-height:65vh;overflow:auto;box-shadow:0 6px 24px #0007;z-index:20}
 @media(max-width:400px){.marketcontrols,.embedded .marketcontrols{grid-template-columns:1fr}.marketcontrols>.searchwrap,.embedded .marketcontrols>.searchwrap{grid-column:1;grid-row:2}.charttools>.tfwrap>.tfmenu{left:0;right:auto}}
+
+.discovery-toolbar #discoverSearch{min-width:76px}.discovery-toolbar #discoverSearch.search-running{background:#40252e;color:#ffd2d7;border-color:#a44c5e}

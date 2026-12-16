@@ -232,3 +232,10 @@ assert html.index('data-block="chart"') < html.index('id="tfToggle"') < html.ind
 assert html.count('id="interval"') == 1 and html.count('id="tfToggle"') == 1
 assert '.charttools>.tfwrap>.tfmenu{position:absolute' in watch_css
 print('COMPACT EMPTY WATCHLIST AND CHART TIMEFRAME CHECK: passed')
+
+assert html.count('id="discoverSearch"')==1 and 'id="discoverStop"' not in html and 'discoverStop' not in js
+assert "b.textContent=running?'Stop':'Search'" in js
+assert "if(discoveryRunning){cancelDiscovery();return}" in js
+assert 'function cancelDiscovery(){clearTimeout(searchTimer);++searchId;stopDiscoveryUI();' in js
+assert 'setDiscoveryRunning(true);' in js and 'finally{if(gen===searchId)stopDiscoveryUI()}' in js
+print('SINGLE SEARCH STOP BUTTON CHECK: passed')
