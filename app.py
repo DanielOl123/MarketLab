@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.31')
+app=FastAPI(title='MarketLab',version='0.9.32')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -278,7 +278,7 @@ def polymarket_ranked(slot):
     markets=get('https://gamma-api.polymarket.com/markets',{'active':'true','closed':'false','limit':30,'order':'volume24hr','ascending':'false'})
     ranked=[]
     for m in markets if isinstance(markets,list) else []:
-        if m.get('closed') or m.get('active') is False or m.get('acceptingOrders') is False:continue
+        if not poly_tradeable(m):continue
         try:
             tokens=m.get('clobTokenIds') or [];outcomes=m.get('outcomes') or []
             if isinstance(tokens,str):tokens=json.loads(tokens)
@@ -416,7 +416,9 @@ def poly_search(q:str=Query(min_length=2,max_length=100)):
         j=get('https://gamma-api.polymarket.com/public-search',{'q':q,'limit_per_type':10});out=[]
         import json
         for event in j.get('events',[]) or []:
+            if not poly_tradeable(event):continue
             for m in event.get('markets',[]) or []:
+                if not poly_tradeable(m):continue
                 tokens=m.get('clobTokenIds') or []; outcomes=m.get('outcomes') or []
                 if isinstance(tokens,str):tokens=json.loads(tokens)
                 if isinstance(outcomes,str):outcomes=json.loads(outcomes)
@@ -426,7 +428,11 @@ def poly_search(q:str=Query(min_length=2,max_length=100)):
         return sorted(out,key=lambda item:item.get('closed',False))[:100]
     except Exception as e:raise HTTPException(502,str(e))
 
+def poly_tradeable(m):
+    return isinstance(m,dict) and not (m.get('closed') or m.get('archived') or m.get('active') is False or m.get('acceptingOrders') is False or m.get('enableOrderBook') is False)
+
 def poly_event_summary(event):
+    if not poly_tradeable(event):return None
     eid=str(event.get('id') or '')
     if not eid.isdigit() or len(eid)>30:return None
     title=str(event.get('title') or '').strip()
@@ -434,11 +440,12 @@ def poly_event_summary(event):
     return {'event_id':eid,'label':title,'closed':bool(event.get('closed')),'end_date':poly_end_date(event)}
 
 def poly_event_contracts(event):
+    if not poly_tradeable(event):return []
     import json
     result=[]
     seen=set()
     for m in event.get('markets') or []:
-        if not isinstance(m,dict):continue
+        if not poly_tradeable(m):continue
         try:
             tokens=m.get('clobTokenIds') or [];outcomes=m.get('outcomes') or []
             if isinstance(tokens,str):tokens=json.loads(tokens)
@@ -471,7 +478,7 @@ def search_poly_events(q:str=Query(default='',max_length=100)):
         for event in events:
             if not isinstance(event,dict):continue
             summary=poly_event_summary(event)
-            if summary and summary['event_id'] not in seen:
+            if summary and summary['event_id'] not in seen and (not isinstance(event.get('markets'),list) or bool(poly_event_contracts(event))):
                 seen.add(summary['event_id']);result.append(summary)
         return sorted(result,key=lambda e:e['closed'])
     except Exception:raise HTTPException(502,'Polymarket event search unavailable')
@@ -482,7 +489,8 @@ def get_poly_event(event_id:str):
     try:
         event=get('https://gamma-api.polymarket.com/events/'+event_id)
         summary=poly_event_summary(event)
-        if not summary or summary['event_id']!=event_id:raise ValueError('Event mismatch')
+        if not summary:return {'event_id':event_id,'label':str(event.get('title') or 'Event'),'closed':True,'contracts':[]}
+        if summary['event_id']!=event_id:raise ValueError('Event mismatch')
         return {**summary,'contracts':poly_event_contracts(event)}
     except Exception:raise HTTPException(502,'Polymarket event positions unavailable')
 

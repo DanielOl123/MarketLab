@@ -181,3 +181,16 @@ assert 'id="liveStatus"' not in html and "$('liveStatus')" not in js
 assert html.index('id="watchlist"')<html.index('id="saveWatch"')
 assert 'function searchPolyEvents(' in js and 'function openPolyEvent(' in js and 'function selectPolyPosition(' in js
 print('GROUPED EVENT SEARCH, WATCHLIST ORDER AND CLEAN STATUS CHECK: passed')
+
+from app import poly_tradeable
+assert not poly_tradeable({'closed':True}) and not poly_tradeable({'acceptingOrders':False}) and not poly_tradeable({'active':False}) and not poly_tradeable({'archived':True})
+closed_event={**sample_event,'id':'124','closed':True}
+paused_event={**sample_event,'id':'125','markets':[{**sample_event['markets'][0],'acceptingOrders':False}]}
+mixed_event={**sample_event,'markets':[sample_event['markets'][0],{**sample_event['markets'][1],'closed':True}]}
+assert poly_event_summary(closed_event) is None and not poly_event_contracts(closed_event)
+assert len(poly_event_contracts(mixed_event))==1 and not poly_event_contracts(paused_event)
+with patch('app.get',return_value={'events':[closed_event,paused_event,mixed_event]}):
+    assert [v['event_id'] for v in search_poly_events('example')]==['123']
+with patch('app.get',return_value=closed_event):
+    assert get_poly_event('124')['contracts']==[]
+print('ACTIVE TRADEABLE EVENT SEARCH CHECK: passed')
