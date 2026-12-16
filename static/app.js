@@ -153,7 +153,7 @@ const discoveryDefs={
  ibkr:{}
 };
 const discoverySorts={polymarket:{volume:'Volume 24h',liquidity:'Liquidity',end:'Market end',price:'Price',spread:'Spread',change:'Price change 24h',newest:'Newest',name:'Name'},kraken:{volume:'Volume 24h',price:'Price',spread:'Spread',name:'Name'},ibkr:{name:'Name'}};
-let discoverySource='kraken',discoveryState={filters:{},sort:'volume',direction:'desc'},discoveryRunning=false,discoveryController=null;
+let discoverySource='kraken',discoveryState={filters:{},sort:'volume',direction:'desc'},discoveryRunning=false,discoveryController=null,discoveryFlush=null;
 function defaultDiscovery(s){return {filters:{},sort:s==='ibkr'?'name':'volume',direction:'desc'}}
 function loadDiscoverySettings(s){discoverySource=s;const saved=rawRead('discovery-v1-'+s,null),d=defaultDiscovery(s);if(saved&&typeof saved==='object'){for(const k of Object.keys(discoveryDefs[s]))if(Object.hasOwn(saved.filters||{},k))d.filters[k]=saved.filters[k];if(Object.hasOwn(discoverySorts[s],saved.sort))d.sort=saved.sort;if(['asc','desc'].includes(saved.direction))d.direction=saved.direction}discoveryState=d;stopDiscoveryUI();$('filtersPanel').hidden=true;$('sortPanel').hidden=true;$('filtersToggle').setAttribute('aria-expanded','false');$('sortToggle').setAttribute('aria-expanded','false');renderDiscoverySettings()}
 function discoveryConfigured(){const d=defaultDiscovery(discoverySource);return Object.keys(discoveryState.filters).length>0||discoveryState.sort!==d.sort||discoveryState.direction!==d.direction}
@@ -179,8 +179,8 @@ $('resetFilters').onclick=()=>{discoveryState.filters={};saveDiscoverySettings()
 $('resetSort').onclick=()=>{const d=defaultDiscovery(discoverySource);discoveryState.sort=d.sort;discoveryState.direction=d.direction;saveDiscoverySettings();renderDiscoverySettings()};
 $('discoverSearch').onclick=()=>{if(discoveryRunning){cancelDiscovery();return}clearTimeout(searchTimer);$('query').blur();$('filtersPanel').hidden=true;$('sortPanel').hidden=true;$('filtersToggle').setAttribute('aria-expanded','false');$('sortToggle').setAttribute('aria-expanded','false');searchMarkets(true)};
 function setDiscoveryRunning(running){discoveryRunning=running;const b=$('discoverSearch');b.textContent=running?'Stop':'Search';b.classList.toggle('search-running',running);b.setAttribute('aria-label',running?'Stop search':'Search markets')}
-function stopDiscoveryUI(){if(discoveryController){discoveryController.abort();discoveryController=null}setDiscoveryRunning(false)}
-function cancelDiscovery(){clearTimeout(searchTimer);++searchId;stopDiscoveryUI();status('Search stopped · partial results')}
+function stopDiscoveryUI(){if(discoveryController){discoveryController.abort();discoveryController=null}discoveryFlush=null;setDiscoveryRunning(false)}
+function cancelDiscovery(){clearTimeout(searchTimer);++searchId;if(discoveryFlush)discoveryFlush();stopDiscoveryUI();status('Search stopped · partial results')}
 function mergeDiscoveryEvent(old,item){if(!old||!Array.isArray(item.matched_position_ids)||!Array.isArray(old.matched_position_ids))return item;const representative=old.sort_value<=item.sort_value?old:item;const ids=[...new Set([...old.matched_position_ids,...item.matched_position_ids])];return {...representative,matched_position_ids:ids,match_count:ids.length}}
 function sortDiscovery(items,config){const sign=config.direction==='asc'?1:-1;return items.slice().sort((a,b)=>{const x=a.sort_value,y=b.sort_value;if(x==null)return y==null?0:1;if(y==null)return -1;return sign*(typeof x==='string'?x.localeCompare(String(y)):x-y)})}
 function discoveryMetricsLine(metrics){if(!metrics)return null;const el=document.createElement('small');el.className='result-discovery-meta';const num=(v,d=2)=>Number.isFinite(v)?v.toLocaleString('en-US',{maximumFractionDigits:d}):'—';el.textContent='Volume 24h: '+(Number.isFinite(metrics.volume24h)?'$'+num(metrics.volume24h):'—')+' · Spread: '+(Number.isFinite(metrics.spread_cents)?num(metrics.spread_cents,4)+'¢':'—')+' · End: '+formatEndDate(metrics.end_date);el.title='Polymarket contract snapshot at search or position lookup; not a live quote';return el}
@@ -198,9 +198,23 @@ function showDiscoveryEvents(items,config,payload,rendered){
  for(const [key,entry] of rendered)if(!wanted.has(key)){entry.node.remove();rendered.delete(key)}
  root.hidden=!ordered.length;
 }
+async function searchPolyParallel(payload,config,gen){
+ const found=new Map(),rendered=new Map(),buffers=[],completed=[];let state='',scanned=0,first=true;const controller=new AbortController();discoveryController=controller;setDiscoveryRunning(true);$('results').hidden=true;$('results').replaceChildren();status('Searching…');
+ // Publish the contiguous earliest range only. Keep later matches buffered until the preceding ranges finish.
+ const publish=(all=false)=>{let changed=false;for(let i=0;i<buffers.length;i++){for(const item of buffers[i]||[]){found.set(item.event_id,mergeDiscoveryEvent(found.get(item.event_id),item));changed=true}buffers[i]=[];if(!all&&!completed[i])break}if(changed||first)showDiscoveryEvents([...found.values()],config,payload,rendered)};
+ discoveryFlush=()=>publish(true);
+ const seen=new Set();
+ try{do{const started=Date.now();const data=await api('/api/polymarket/discover-parallel?'+new URLSearchParams({filters:payload,state,batch:first?'1':'8'}),undefined,controller.signal);if(gen!==searchId)return;if(!Array.isArray(data.lanes))throw Error('Invalid parallel response');
+  for(const lane of data.lanes){const i=lane.index;if(!Number.isInteger(i)||i<0||i>3||!Array.isArray(lane.items))throw Error('Invalid search range');(buffers[i]??=[]).push(...lane.items);completed[i]=lane.cursor==null&&!lane.page_error}
+  scanned+=Number(data.scanned)||0;publish();first=false;status('Searching… '+found.size+' events · '+scanned+' contracts checked');if(data.page_error)throw Error(data.page_error);state=data.next_state||'';if(state&&seen.has(state))throw Error('Repeated parallel search state');seen.add(state);if(state)await new Promise(resolve=>setTimeout(resolve,Math.max(0,550-(Date.now()-started))));if(gen!==searchId)return
+ }while(state);
+ publish(true);status(found.size?found.size+' matching events':'No matching events found.');
+ }catch(err){if(gen===searchId){publish(true);status(err.message+(found.size?' · partial results retained':''),true)}}finally{if(gen===searchId)stopDiscoveryUI()}
+}
 async function searchPolyDiscovery(q,gen){
  let payload;try{payload=discoveryPayload()}catch(e){status(e.message,true);return}
- const config=JSON.parse(payload),found=new Map(),seen=new Set(),rendered=new Map();let cursor='',scanned=0,first=true;const controller=new AbortController();discoveryController=controller;setDiscoveryRunning(true);$('results').hidden=true;$('results').replaceChildren();status('Searching…');
+ const config=JSON.parse(payload);if(!q&&config.sort==='end'&&config.direction==='asc')return searchPolyParallel(payload,config,gen);
+ const found=new Map(),seen=new Set(),rendered=new Map();let cursor='',scanned=0,first=true;const controller=new AbortController();discoveryController=controller;setDiscoveryRunning(true);$('results').hidden=true;$('results').replaceChildren();status('Searching…');
  try{do{const started=Date.now();const data=await api('/api/polymarket/discover?'+new URLSearchParams({q,filters:payload,cursor,batch:first?'1':'8'}),undefined,controller.signal);if(gen!==searchId)return;if(!Array.isArray(data.items))throw Error('Invalid search response');for(const item of data.items)found.set(item.event_id,mergeDiscoveryEvent(found.get(item.event_id),item));scanned+=Number(data.scanned)||0;if(first||data.items.length)showDiscoveryEvents([...found.values()],config,payload,rendered);first=false;status('Searching… '+found.size+' events · '+scanned+' '+(data.scan_unit==='contracts'?'contracts':'events')+' checked');if(data.page_error)throw Error(data.page_error);cursor=data.next_cursor||'';if(cursor&&seen.has(cursor))throw Error('Repeated search page');seen.add(cursor);if(cursor)await new Promise(resolve=>setTimeout(resolve,Math.max(0,550-(Date.now()-started))));if(gen!==searchId)return}while(cursor);
  status(found.size?found.size+' matching events':'No matching events found.');
  }catch(err){if(gen===searchId)status(err.message+(found.size?' · partial results retained':''),true)}finally{if(gen===searchId)stopDiscoveryUI()}

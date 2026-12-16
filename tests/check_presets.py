@@ -236,7 +236,7 @@ print('COMPACT EMPTY WATCHLIST AND CHART TIMEFRAME CHECK: passed')
 assert html.count('id="discoverSearch"')==1 and 'id="discoverStop"' not in html and 'discoverStop' not in js
 assert "b.textContent=running?'Stop':'Search'" in js
 assert "if(discoveryRunning){cancelDiscovery();return}" in js
-assert 'function cancelDiscovery(){clearTimeout(searchTimer);++searchId;stopDiscoveryUI();' in js
+assert 'function cancelDiscovery(){clearTimeout(searchTimer);++searchId;if(discoveryFlush)discoveryFlush();stopDiscoveryUI();' in js
 assert 'setDiscoveryRunning(true);' in js and 'finally{if(gen===searchId)stopDiscoveryUI()}' in js
 print('SINGLE SEARCH STOP BUTTON CHECK: passed')
 
@@ -329,3 +329,48 @@ with patch('app.get',side_effect=pages),patch('app.time.time',return_value=fixed
     assert fast['pages']==8 and fast['scanned']==8 and len(fast['items'])==8 and fast['next_cursor'] is None
 assert 'rendered=new Map()' in js and 'entry.signature!==signature' in js and 'root.insertBefore(entry.node,anchor)' in js
 print('FAST PREFILTER EIGHT-PAGE BATCH AND REUSED RESULT ROWS CHECK: passed')
+
+# Parallel date ranges cover the entire future with no duplicate boundary matches.
+from app import discover_poly_parallel,discovery_windows,poly_market_discovery_page
+from datetime import datetime,timezone
+import time as test_clock
+from concurrent.futures import ThreadPoolExecutor
+windows=discovery_windows(fixed_now,cfg_fast)
+assert len(windows)==4 and windows[0][0]==fixed_now and windows[-1][1] is None
+assert all(windows[i][1]==windows[i+1][0] and not windows[i][2] for i in range(3))
+limited=discovery_windows(fixed_now,discovery_config(json.dumps({'filters':{'end':1},'sort':'end','direction':'asc'}),'polymarket'))
+assert len(limited)==2 and limited[-1][1]==fixed_now+86400 and limited[-1][2]
+# Mock identical upstream data with inclusive endpoint bounds and opaque pagination.
+catalog=[]
+for i,offset in enumerate([3600,21600,30000,86400,90000,604800,700000]):
+    when=datetime.fromtimestamp(fixed_now+offset,timezone.utc).isoformat()
+    catalog.append(with_parent(dated_market(200+i,'Range '+str(i),when,6500,.02),200+i))
+def fake_page(url,params):
+    test_clock.sleep(.035)
+    lower=datetime.fromisoformat(params['end_date_min']).timestamp()
+    upper=datetime.fromisoformat(params['end_date_max']).timestamp() if 'end_date_max' in params else float('inf')
+    rows=[m for m in catalog if lower<=datetime.fromisoformat(m['endDate']).timestamp()<=upper]
+    index=int(params.get('after_cursor','0'))
+    return {'markets':rows[index:index+1],'next_cursor':str(index+1) if index+1<len(rows) else None}
+with patch('app.get',side_effect=fake_page),patch('app.time.time',return_value=fixed_now):
+    start=test_clock.perf_counter()
+    sequential=[]
+    for window in windows:
+        cursor=''
+        while cursor is not None:
+            rows,cursor,count=poly_market_discovery_page(cfg_fast,cursor,fixed_now,window,fixed_now)
+            sequential.extend(rows)
+    serial_time=test_clock.perf_counter()-start
+    start=test_clock.perf_counter()
+    state='';parallel=[];scanned=0
+    while state is not None:
+        result=discover_poly_parallel(end_cfg,state,8)
+        assert not result['page_error']
+        parallel.extend(item for lane in result['lanes'] for item in lane['items'])
+        scanned+=result['scanned'];state=result['next_state']
+    parallel_time=test_clock.perf_counter()-start
+    assert len(sequential)==len(parallel)==scanned==7
+    assert sorted(x['event_id'] for x in sequential)==sorted(x['event_id'] for x in parallel)
+    print(f'PARALLEL MOCK BENCHMARK (7 contracts, 35ms simulated page latency): sequential={serial_time:.3f}s parallel={parallel_time:.3f}s speedup={serial_time/parallel_time:.2f}x')
+assert 'discoveryFlush=()=>publish(true)' in js and 'if(!all&&!completed[i])break' in js
+print('PARALLEL DATE WINDOW COVERAGE AND ORDER CHECK: passed')
