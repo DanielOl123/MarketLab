@@ -107,7 +107,7 @@ else:raise AssertionError('stale book accepted')
 assert 'id="useStrategy"' in html and 'id="testStrategy"' in html
 print('ORDER FLOW FORMULA CHECK: passed')
 
-assert 'id="flowObi" type="number" min="0" max="100" value="30"' in html and '<option value="900" selected>15 min</option>' in html
+assert 'id="flowObi" type="number" min="50.1" max="100" step="0.1" value="60"' in html and '<option value="900" selected>15 min</option>' in html
 assert 'id="testStrategy" hidden disabled' in html and 'id="recordFlow" hidden disabled' in html
 assert all('id="'+k+'"' not in html for k in ('flowSpread','flowDepth','flowTrades','flowDirection'))
 print('ORDER FLOW DEFAULTS CHECK: passed')
@@ -134,7 +134,7 @@ with patch.object(flow_module,'flow_market_page',return_value=(outcomes[:2],'',1
     result=flow_scan_page(901,5,.3,'test-cursor',anchor)
     assert result['checked']==2 and result['obi_filtered']==1 and result['candidates']==1
     assert candidate.call_args.args[0][0]['id']=='2'
-assert '72 hours' in html and 'order-flow-page' in (static/'strategies.js').read_text()
+assert '72 hours' in html and 'volume-breakout-page' in (static/'strategies.js').read_text()
 assert '$10,000' in html and '$10,000' in (static/'strategies.js').read_text()
 print('72 HOUR AND $10K DAILY VOLUME SCREEN AND OBI FIRST CHECK: passed')
 
@@ -202,3 +202,25 @@ assert 'function nextQuotePreview(' in js and 'function displayQuoteCandle(' in 
 assert 'data=rows;' in js and 'quote_preview:true' in js and 'r.quote_preview?' in js
 assert "'quote_bucket':bucket(quote_time,unit,n)" in inspect.getsource(flow_module.poly)
 print('LIVE QUOTE PREVIEW CHECK: passed')
+
+# Volume Breakout: complete aligned candles, baseline excludes signal candle.
+from app import breakout_metrics,breakout_candidate_group
+end=900*100
+trades=[]
+for i in range(20):
+    trades.append({'token_id':'1','timestamp':end-(21-i)*900+10,'price':.40,'size':10,'side':'BUY'})
+for i in range(3):
+    trades.append({'token_id':'1','timestamp':end-900+10+i,'price':.42,'size':10,'side':'BUY'})
+trades.append({'token_id':'1','timestamp':end,'price':.99,'size':10000,'side':'SELL'})
+trades.append({'token_id':'2','timestamp':end-10,'price':.99,'size':10000,'side':'SELL'})
+metrics=breakout_metrics(trades,'1',end)
+assert metrics['rvol']==3 and abs(metrics['price_change']-.02)<1e-10
+assert metrics['cvd_deltas']==[10,10,30] and metrics['trades']==3
+assert abs(metrics['max_trade_share']-1/3)<1e-10
+assert breakout_metrics(trades[20:],'1',end)['rvol'] is None
+assert breakout_metrics([], '1',end)['price_change'] is None
+with patch.object(flow_module,'flow_market_page',return_value=(outcomes[:2],'',1,0)),patch.object(flow_module,'flow_batch_books',return_value=({'1':{'obi':.2},'2':{'obi':-.31}},0)),patch.object(flow_module,'breakout_candidate_group',return_value=([],0)) as candidate:
+    result=flow_scan_page(900,5,.2,'breakout-test-cursor',anchor,breakout=True)
+    assert result['candidates']==1 and candidate.call_args.args[0][0]['id']=='1'
+assert 'Volume Breakout · Polymarket' in html and 'volume-breakout-page?' in strategy_js
+print('VOLUME BREAKOUT METRICS AND BUY-SIDE SCAN CHECK: passed')
