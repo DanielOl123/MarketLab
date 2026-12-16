@@ -2,15 +2,15 @@
 // A separate read-only strategy workspace; existing chart settings remain untouched.
 (()=>{
 const el=id=>document.getElementById(id);
-const fields=['flowWindow','flowLevels','flowCvd','flowObi'];
-const settingsKey='marketlab-strategies-v2-settings',samplesKey='marketlab-strategies-v1-samples';
+const fields=['flowWindow','flowLevels','flowObi','flowRvol','flowPriceChange','flowMaxSpread'];
+const settingsKey='marketlab-breakout-v1-settings',samplesKey='marketlab-breakout-v1-samples';
 function getLocal(key,def){try{return JSON.parse(localStorage.getItem(key))??def}catch{return def}}
 function putLocal(key,value){localStorage.setItem(key,JSON.stringify(value))}
 const old=getLocal(settingsKey,{});
 for(const k of fields)if(old&&Object.hasOwn(old,k))el(k).value=String(old[k]);
 function settings(){
  const n=(id,min,max,integer=false)=>{const v=Number(el(id).value);if(!el(id).value||!Number.isFinite(v)||v<min||v>max||(integer&&!Number.isInteger(v)))throw Error('Check '+el(id).parentElement.firstChild.textContent);return v};
- const p={window:n('flowWindow',60,1800,true),levels:n('flowLevels',1,20,true),cvd:n('flowCvd',0,100)/100,obi:n('flowObi',0,100)/100,direction:'both',qty:10,fee:0};
+ const p={window:900,levels:n('flowLevels',1,20,true),cvd:0,obi:2*n('flowObi',50.1,100)/100-1,rvol:n('flowRvol',1,100),priceChange:n('flowPriceChange',0.1,100)/100,maxSpread:n('flowMaxSpread',0.1,100)/100,direction:'buy',qty:10,fee:0};
  try{putLocal(settingsKey,Object.fromEntries(fields.map(k=>[k,el(k).value])))}catch{}
  return p
 }
@@ -21,12 +21,12 @@ const pct=v=>(v*100).toFixed(2)+'%';
 const shares=v=>Number(v).toLocaleString('en-US',{maximumFractionDigits:2});
 const money=v=>Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' USDC';
 function match(row,p,direction=p.direction){
- if(!row||!Number.isFinite(row.cvd_ratio)||!Number.isFinite(row.obi)||!Number.isFinite(row.spread)||!Number.isFinite(row.bid_depth)||!Number.isFinite(row.ask_depth)||!Number.isFinite(row.trades))return null;
- if(row.trades<1||row.spread<=0||Math.min(row.bid_depth,row.ask_depth)<=0)return null;
- const buy=row.cvd_ratio>0&&row.obi>0&&row.cvd_ratio>=p.cvd&&row.obi>=p.obi;
- const sell=row.cvd_ratio<0&&row.obi<0&&row.cvd_ratio<=-p.cvd&&row.obi<=-p.obi;
- if((buy&&direction!=='sell')||(sell&&direction!=='buy'))return {side:buy?'Buy pressure':'Sell pressure'};
- return null
+ if(direction==='sell'||!row||![row.rvol,row.price_change,row.obi,row.spread,row.bid_depth,row.ask_depth,row.trades,row.max_trade_share].every(Number.isFinite))return null;
+ if(!Array.isArray(row.cvd_deltas)||row.cvd_deltas.length!==3||!row.cvd_deltas.every(v=>Number.isFinite(v)&&v>0))return null;
+ const eps=1e-9;
+ if(row.trades<3||row.max_trade_share>0.5+eps||row.spread<=0||Math.min(row.bid_depth,row.ask_depth)<=0)return null;
+ if(row.rvol+eps<p.rvol||row.price_change+eps<p.priceChange||row.obi+eps<p.obi||row.spread>p.maxSpread+eps)return null;
+ return {side:'Buy pressure'}
 }
 function sampleKey(r,p){return JSON.stringify([r.id,p.window,p.levels])}
 function saveSamples(rows,p,label){
@@ -34,7 +34,7 @@ function saveSamples(rows,p,label){
  for(const r of rows){
    const key=sampleKey(r,p),previous=all[key];
    const list=Array.isArray(previous?.samples)?previous.samples:[];
-   const sample={time:r.time,book_time:r.book_time,trade_end:r.trade_end,bid:r.bid,ask:r.ask,bid_size:r.bid_size,ask_size:r.ask_size,bid_depth:r.bid_depth,ask_depth:r.ask_depth,spread:r.spread,obi:r.obi,cvd_ratio:r.cvd_ratio,cvd:r.cvd,trades:r.trades};
+   const sample={time:r.time,book_time:r.book_time,trade_end:r.trade_end,bid:r.bid,ask:r.ask,bid_size:r.bid_size,ask_size:r.ask_size,bid_depth:r.bid_depth,ask_depth:r.ask_depth,spread:r.spread,obi:r.obi,cvd_ratio:r.cvd_ratio,cvd:r.cvd,trades:r.trades,rvol:r.rvol,price_change:r.price_change,cvd_deltas:r.cvd_deltas,max_trade_share:r.max_trade_share};
    if(!Number.isFinite(sample.time)||!Number.isFinite(sample.bid)||!Number.isFinite(sample.ask)||!Number.isFinite(sample.book_time))continue;
    if(!list.some(x=>x.time===sample.time)){list.push(sample);list.sort((a,b)=>a.time-b.time)}
    delete all[key];all[key]={label:label||previous?.label||r.label,id:r.id,condition:r.condition,window:p.window,levels:p.levels,samples:list.slice(-300)};
@@ -78,7 +78,7 @@ function drawSnapshots(){
    const expiry=document.createElement('div');expiry.className='muted';expiry.textContent=endLabel(row);
    const line=document.createElement('div');line.className=row.signal.side==='Buy pressure'?'strategy-buy':'strategy-sell';line.textContent=row.signal.side;
    const detail=document.createElement('div');detail.className='muted';
-   detail.textContent='CVD '+signed(row.cvd_ratio)+' · OBI '+signed(row.obi)+' · Bid / ask '+pct(row.bid)+' / '+pct(row.ask)+' · '+row.trades+(row.trades===1?' trade':' trades')+' · Found '+(Number.isFinite(row.time)?new Date(row.time*1000).toLocaleTimeString():'—');
+   detail.textContent='RVOL '+row.rvol.toFixed(2)+'× · Price +'+(row.price_change*100).toFixed(2)+'¢ · CVD 3/3 positive · Bid share '+((1+row.obi)*50).toFixed(1)+'% · Spread '+(row.spread*100).toFixed(2)+'¢ · '+row.trades+' trades · Candle end '+new Date(row.trade_end*1000).toLocaleTimeString()+' · Found '+new Date(row.time*1000).toLocaleTimeString();
    body.append(heading,expiry,line,detail);
    const actions=document.createElement('div');actions.className='strategy-result-actions';
    const open=document.createElement('button');open.textContent='Open chart';open.onclick=()=>openOutcome(row,snapshotParams);
@@ -95,19 +95,19 @@ function waitScanPage(ms,signal){
 }
 function query(p,target){const q=new URLSearchParams({window:String(p.window),levels:String(p.levels)});if(target){q.set('token',target.id);q.set('condition',target.condition)}return '/api/strategies/order-flow?'+q}
 el('strategiesToggle').onclick=()=>{el('strategiesPanel').hidden=!el('strategiesPanel').hidden;el('strategiesToggle').setAttribute('aria-expanded',String(!el('strategiesPanel').hidden))};
-async function fetchScanPage(q,signal){const response=await fetch('/api/strategies/order-flow-page?'+q,{signal});const data=await response.json();if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Scan request failed ('+response.status+')');return data}
+async function fetchScanPage(q,signal){const response=await fetch('/api/strategies/volume-breakout-page?'+q,{signal});const data=await response.json();if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Scan request failed ('+response.status+')');return data}
 el('useStrategy').onclick=async()=>{
  if(scanController){scanController.abort();el('useStrategy').disabled=true;return}
  if(busy)return;
  let aggregate={rows:[],checked:0,contracts:0,skipped:0,obi_filtered:0,candidates:0,invalid_contracts:0},pages=0,p=null;
  const controller=new AbortController();scanController=controller;setBusy(true);
- function summary(prefix,n){return prefix+aggregate.contracts+' contracts / '+aggregate.checked+' outcomes · '+aggregate.candidates+' OBI candidates · '+n+' matching outcomes · '+aggregate.skipped+' unavailable'+(aggregate.invalid_contracts?' · '+aggregate.invalid_contracts+' invalid contracts':'')}
+ function summary(prefix,n){return prefix+aggregate.contracts+' contracts / '+aggregate.checked+' outcomes · '+aggregate.candidates+' book candidates · '+n+' matching outcomes · '+aggregate.skipped+' unavailable'+(aggregate.invalid_contracts?' · '+aggregate.invalid_contracts+' invalid contracts':'')}
  try{
    p=settings();stopRecord();snapshotRows.clear();snapshotParams={...p};activateFlow(p);el('strategyResults').replaceChildren();updateSnapshotStatus();show('Searching active markets ending within 72 hours · 24h volume ≥ $10,000…');
    let cursor='';const anchor=Math.floor(Date.now()/1000),seen=new Set();
    do{
      if(controller.signal.aborted)break;
-     const q=new URLSearchParams({window:String(p.window),levels:String(p.levels),obi:String(p.obi),cursor,anchor:String(anchor)});
+     const q=new URLSearchParams({levels:String(p.levels),obi:String(p.obi),cursor,anchor:String(anchor)});
      const pageStarted=performance.now();
      const data=await fetchScanPage(q,controller.signal);
      if(controller.signal.aborted)break;
@@ -151,8 +151,8 @@ el('runFlowTest').onclick=()=>{try{const p=settings(),all=getLocal(samplesKey,{}
 
 // Active strategy panes are separate from manually added formula indicators.
 // Samples use the same normalized rolling CVD and book imbalance as the scanner.
-let activeFlow=rawRead('orderFlowActive',null),flowContext='',flowTimer=null,flowRequest=null,flowLatest=null,flowPending=false;
-const paneSampleKey='marketlab-strategies-v1-pane-samples';
+let activeFlow=rawRead('volumeBreakoutActive',null),flowContext='',flowTimer=null,flowRequest=null,flowLatest=null,flowPending=false;
+const paneSampleKey='marketlab-breakout-v1-pane-samples';
 function validFlow(p){return p&&Number.isInteger(p.window)&&p.window>=60&&p.window<=1800&&Number.isInteger(p.levels)&&p.levels>=1&&p.levels<=20&&Number.isFinite(p.cvd)&&p.cvd>=0&&p.cvd<=1&&Number.isFinite(p.obi)&&p.obi>=0&&p.obi<=1}
 if(!validFlow(activeFlow))activeFlow=null;
 function flowTarget(){return activeFlow&&selected?.source==='polymarket'&&selected.condition?{id:String(selected.id),condition:String(selected.condition),label:selected.label,p:activeFlow}:null}
@@ -198,7 +198,7 @@ function drawFlow(){
  if(panel.hidden)return;
  const p=activeFlow,now=Date.now()/1000;
  el('flowCvdTitle').textContent='CVD ratio · '+p.window/60+' min · ±'+Math.round(p.cvd*100)+'%';
- el('flowObiTitle').textContent='OBI · '+p.levels+' levels per side · ±'+Math.round(p.obi*100)+'%';
+ el('flowObiTitle').textContent='OBI · '+p.levels+' levels per side · buy depth ≥'+((1+p.obi)*50).toFixed(1)+'%';
  el('flowIndicatorMarket').textContent=target?.label||'Select a Polymarket outcome';
  const history=target?flowHistory(target):[];
  for(const [field,id,threshold,stamp] of [['cvd_ratio','flowCvd',p.cvd,'trade_end'],['obi','flowObi',p.obi,'book_time']]){
@@ -238,10 +238,10 @@ function syncFlow(force=false){
  el('flowIndicatorStatus').textContent=target?'Waiting for live data':activeFlow?'Open a Polymarket outcome':'';
  drawFlow();if(target)scheduleFlow(100)
 }
-function activateFlow(p){if(!validFlow(p))return;activeFlow={window:p.window,levels:p.levels,cvd:p.cvd,obi:p.obi};rawStore('orderFlowActive',activeFlow);syncFlow(true)}
+function activateFlow(p){if(!validFlow(p))return;activeFlow={window:p.window,levels:p.levels,cvd:p.cvd,obi:p.obi};rawStore('volumeBreakoutActive',activeFlow);syncFlow(true)}
 function seedFlow(row,p,live=false){const target=flowTarget();if(!target||target.id!==String(row.id)||target.p.window!==p.window||target.p.levels!==p.levels)return;keepFlowSample(target,row);if(!flowLatest||Number(row.time)>=Number(flowLatest.time)){flowLatest={...row,...cleanPoint(row)};el('flowIndicatorStatus').textContent=(live?'Observed ':'Scan observation ')+flowClock(row.time)+(live?' · refresh every 5 s while visible':' · live refresh follows');drawFlow()}}
-el('hideFlowPanes').onclick=()=>{activeFlow=null;rawStore('orderFlowActive',null);syncFlow(true)};
-function hideOneFlow(key){if(!activeFlow)return;activeFlow={...activeFlow,[key]:true};if(activeFlow.hideCvd&&activeFlow.hideObi)activeFlow=null;rawStore('orderFlowActive',activeFlow);syncFlow(true)}
+el('hideFlowPanes').onclick=()=>{activeFlow=null;rawStore('volumeBreakoutActive',null);syncFlow(true)};
+function hideOneFlow(key){if(!activeFlow)return;activeFlow={...activeFlow,[key]:true};if(activeFlow.hideCvd&&activeFlow.hideObi)activeFlow=null;rawStore('volumeBreakoutActive',activeFlow);syncFlow(true)}
 el('hideCvdPane').onclick=()=>hideOneFlow('hideCvd');el('hideObiPane').onclick=()=>hideOneFlow('hideObi');
 window.addEventListener('marketlab:market',()=>syncFlow());
 window.addEventListener('resize',drawFlow);
