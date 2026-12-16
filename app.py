@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.30')
+app=FastAPI(title='MarketLab',version='0.9.31')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -425,6 +425,66 @@ def poly_search(q:str=Query(min_length=2,max_length=100)):
                     out.append({'token':str(token),'condition':m.get('conditionId',''),'label':f"{m.get('question','Market')} — {o}"+(' [Closed]' if m.get('closed') else ''),'closed':bool(m.get('closed')),'price':prices[i] if i<len(prices) else None,'price_type':'Gamma outcome price','market_url':poly_event_url(m,event),'end_date':poly_end_date(m)})
         return sorted(out,key=lambda item:item.get('closed',False))[:100]
     except Exception as e:raise HTTPException(502,str(e))
+
+def poly_event_summary(event):
+    eid=str(event.get('id') or '')
+    if not eid.isdigit() or len(eid)>30:return None
+    title=str(event.get('title') or '').strip()
+    if not title:return None
+    return {'event_id':eid,'label':title,'closed':bool(event.get('closed')),'end_date':poly_end_date(event)}
+
+def poly_event_contracts(event):
+    import json
+    result=[]
+    seen=set()
+    for m in event.get('markets') or []:
+        if not isinstance(m,dict):continue
+        try:
+            tokens=m.get('clobTokenIds') or [];outcomes=m.get('outcomes') or []
+            if isinstance(tokens,str):tokens=json.loads(tokens)
+            if isinstance(outcomes,str):outcomes=json.loads(outcomes)
+            if not isinstance(tokens,list) or not isinstance(outcomes,list) or not tokens or len(tokens)!=len(outcomes):continue
+            condition=str(m.get('conditionId') or '')
+            market_id=str(m.get('id') or condition or tokens[0])
+            if market_id in seen:continue
+            question=str(m.get('question') or 'Market')
+            prices=outcome_prices(m);positions=[]
+            for i,(token,outcome) in enumerate(zip(tokens,outcomes)):
+                token=str(token)
+                if not token.isdigit() or len(token)>100:continue
+                positions.append({'id':token,'condition':condition,'label':question+' — '+str(outcome)+(' [Closed]' if m.get('closed') else ''),'outcome':str(outcome),'price':prices[i] if i<len(prices) else None,'market_url':poly_event_url(m,event),'end_date':poly_end_date(m)})
+            if positions:
+                seen.add(market_id)
+                result.append({'market_id':market_id,'question':question,'group':str(m.get('groupItemTitle') or ''),'closed':bool(m.get('closed')),'positions':positions})
+        except (ValueError,TypeError,IndexError):continue
+    return sorted(result,key=lambda m:m['closed'])
+
+@app.get('/api/polymarket/events')
+def search_poly_events(q:str=Query(default='',max_length=100)):
+    try:
+        if q.strip():
+            data=get('https://gamma-api.polymarket.com/public-search',{'q':q.strip(),'limit_per_type':30})
+            events=data.get('events') or []
+        else:
+            events=get('https://gamma-api.polymarket.com/events',{'active':'true','closed':'false','limit':30,'order':'volume24hr','ascending':'false'})
+        result=[];seen=set()
+        for event in events:
+            if not isinstance(event,dict):continue
+            summary=poly_event_summary(event)
+            if summary and summary['event_id'] not in seen:
+                seen.add(summary['event_id']);result.append(summary)
+        return sorted(result,key=lambda e:e['closed'])
+    except Exception:raise HTTPException(502,'Polymarket event search unavailable')
+
+@app.get('/api/polymarket/event/{event_id}')
+def get_poly_event(event_id:str):
+    if not event_id.isdigit() or len(event_id)>30:raise HTTPException(400,'Invalid event')
+    try:
+        event=get('https://gamma-api.polymarket.com/events/'+event_id)
+        summary=poly_event_summary(event)
+        if not summary or summary['event_id']!=event_id:raise ValueError('Event mismatch')
+        return {**summary,'contracts':poly_event_contracts(event)}
+    except Exception:raise HTTPException(502,'Polymarket event positions unavailable')
 
 import re, logging
 log=logging.getLogger('uvicorn.error')

@@ -166,3 +166,18 @@ with patch.dict('os.environ',{'IBKR_GATEWAY_URL':'https://example.invalid'}), pa
 assert 'function quoteURL(' in js and 'wss://ws.kraken.com/v2' in js and 'wss://ws-subscriptions-clob.polymarket.com/ws/market' in js
 assert 'function nextQuotePreview(previous,bucket,stamp,price,maximum=1)' in js
 print('UNIFIED PROVIDER QUOTE CHECK: passed')
+
+from app import poly_event_summary,poly_event_contracts,search_poly_events,get_poly_event
+sample_event={'id':'123','title':'Example match','slug':'example-match','markets':[{'id':'10','question':'Team A wins?','conditionId':'condition','clobTokenIds':'["111","112"]','outcomes':'["Yes","No"]','outcomePrices':'["0.4","0.6"]'},{'id':'11','question':'Draw?','clobTokenIds':['113','114'],'outcomes':['Yes','No'],'outcomePrices':['0.2','0.8']}]}
+assert poly_event_summary(sample_event)['event_id']=='123'
+contracts=poly_event_contracts(sample_event)
+assert len(contracts)==2 and len(contracts[0]['positions'])==2 and contracts[0]['positions'][1]['id']=='112'
+assert contracts[0]['positions'][0]['market_url']=='https://polymarket.com/event/example-match'
+with patch('app.get',return_value={'events':[sample_event,sample_event]}):
+    assert len(search_poly_events('example'))==1
+with patch('app.get',return_value=sample_event):
+    assert len(get_poly_event('123')['contracts'])==2
+assert 'id="liveStatus"' not in html and "$('liveStatus')" not in js
+assert html.index('id="watchlist"')<html.index('id="saveWatch"')
+assert 'function searchPolyEvents(' in js and 'function openPolyEvent(' in js and 'function selectPolyPosition(' in js
+print('GROUPED EVENT SEARCH, WATCHLIST ORDER AND CLEAN STATUS CHECK: passed')
