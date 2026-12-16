@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.39')
+app=FastAPI(title='MarketLab',version='0.9.40')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -601,7 +601,10 @@ def poly_discovery_contracts(event,config,now=None):
         change=discovery_number(m.get('oneDayPriceChange'))
         volume=discovery_number(m.get('volume24hr',m.get('volume_24hr')))
         liquidity=discovery_number(m.get('liquidityNum',m.get('liquidity')))
-        common={'category':discovery_categories(event,m),'volume':volume,'liquidity':liquidity,'end':discovery_time(poly_end_date(m)),'spread':spread*100 if spread is not None else None,'change':abs(change)*100 if change is not None else None,'newest':discovery_time(m.get('createdAt'))}
+        common={'category':discovery_categories(event,m),'volume':volume,'liquidity':liquidity,'end':discovery_time(poly_end_date(m)),'spread':round(spread*100,10) if spread is not None else None,'change':abs(change)*100 if change is not None else None,'newest':discovery_time(m.get('createdAt'))}
+        # Earliest-end ranking must not prioritize contracts whose scheduled end has passed.
+        if config['sort']=='end' and config['direction']=='asc' and (common['end'] is None or common['end']<=now):continue
+        snapshot={'volume24h':volume if volume is not None and volume>=0 else None,'spread_cents':common['spread'],'end_date':poly_end_date(m)}
         positions=[]
         for pos in contract['positions']:
             metrics={**common,'price':pos['price']*100 if pos['price'] is not None else None}
@@ -610,7 +613,7 @@ def poly_discovery_contracts(event,config,now=None):
             positions.append({**pos,'sort_value':value})
         if positions:
             positions=discovery_sort(positions,config)
-            result.append({**contract,'positions':positions,'sort_value':positions[0]['sort_value']})
+            result.append({**contract,'positions':positions,'sort_value':positions[0]['sort_value'],'discovery_metrics':snapshot})
     return discovery_sort(result,config)
 @app.get('/api/polymarket/discover')
 def discover_poly(q:str='',filters:str='',cursor:str=''):
@@ -629,13 +632,14 @@ def discover_poly(q:str='',filters:str='',cursor:str=''):
             if cursor:params['after_cursor']=cursor
             data=get('https://gamma-api.polymarket.com/events/keyset',params)
             events=data['events'];next_cursor=data.get('next_cursor') or None
-        result=[]
+        result=[];now=time.time()
         for event in events:
             summary=poly_event_summary(event)
             if not summary:continue
-            contracts=poly_discovery_contracts(event,config)
+            contracts=poly_discovery_contracts(event,config,now)
             if not contracts:continue
-            result.append({**summary,'match_count':sum(len(c['positions']) for c in contracts),'sort_value':summary['label'].lower() if config['sort']=='name' else contracts[0]['sort_value']})
+            representative=contracts[0]
+            result.append({**summary,'match_count':sum(len(c['positions']) for c in contracts),'sort_value':summary['label'].lower() if config['sort']=='name' else representative['sort_value'],'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']})
         return {'items':discovery_sort(result,config),'next_cursor':next_cursor,'scanned':len(events)}
     except HTTPException:raise
     except Exception:raise HTTPException(502,'Polymarket discovery page unavailable')

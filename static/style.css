@@ -45,3 +45,5 @@
 @media(max-width:400px){.marketcontrols,.embedded .marketcontrols{grid-template-columns:1fr}.marketcontrols>.searchwrap,.embedded .marketcontrols>.searchwrap{grid-column:1;grid-row:2}.charttools>.tfwrap>.tfmenu{left:0;right:auto}}
 
 .discovery-toolbar #discoverSearch{min-width:76px}.discovery-toolbar #discoverSearch.search-running{background:#40252e;color:#ffd2d7;border-color:#a44c5e}
+
+.result-matching-contract{overflow-wrap:anywhere;margin-top:3px}.result-discovery-meta{display:block;white-space:normal;line-height:1.45;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.position-card .result-discovery-meta{margin-top:0}

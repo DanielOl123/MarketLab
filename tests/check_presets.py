@@ -239,3 +239,23 @@ assert "if(discoveryRunning){cancelDiscovery();return}" in js
 assert 'function cancelDiscovery(){clearTimeout(searchTimer);++searchId;stopDiscoveryUI();' in js
 assert 'setDiscoveryRunning(true);' in js and 'finally{if(gen===searchId)stopDiscoveryUI()}' in js
 print('SINGLE SEARCH STOP BUTTON CHECK: passed')
+
+# Verify earliest end excludes overdue/unknown contracts and exposes metrics from one matching contract.
+from datetime import datetime, timezone
+fixed_now=datetime(2026,12,16,19,tzinfo=timezone.utc).timestamp()
+end_cfg=json.dumps({'filters':{'volume':5000,'spread':3},'sort':'end','direction':'asc'})
+def dated_market(mid,question,end,volume,spread):
+    return {'id':str(mid),'question':question,'endDate':end,'clobTokenIds':[str(mid*10+1),str(mid*10+2)],'outcomes':['Yes','No'],'outcomePrices':['0.4','0.6'],'volume24hr':volume,'spread':spread}
+dated={**sample_event,'markets':[dated_market(21,'Overdue','2026-12-15T12:00:00Z',9000,0.01),dated_market(22,'Unknown',None,9500,0.01),dated_market(23,'Later','2026-12-20T12:00:00Z',11000,0.02),dated_market(24,'Nearest','2026-12-17T12:00:00Z',6500,0.03),dated_market(25,'Low volume','2026-12-16T22:00:00Z',4999,0.01),dated_market(26,'Wide spread','2026-12-16T23:00:00Z',9000,0.031)]}
+dated_results=poly_discovery_contracts(dated,discovery_config(end_cfg,'polymarket'),fixed_now)
+assert [c['question'] for c in dated_results]==['Nearest','Later']
+assert dated_results[0]['discovery_metrics']=={'volume24h':6500.0,'spread_cents':3.0,'end_date':'2026-12-17T12:00:00+00:00'}
+with patch('app.get',return_value={'events':[dated],'next_cursor':None}),patch('app.time.time',return_value=fixed_now):
+    matched=discover_poly('',end_cfg,'')['items'][0]
+    assert matched['match_count']==4 and matched['matching_contract']=='Nearest'
+    assert matched['discovery_metrics']==dated_results[0]['discovery_metrics']
+    assert matched['sort_value']==dated_results[0]['sort_value']
+with patch('app.get',return_value=dated),patch('app.time.time',return_value=fixed_now):
+    assert [c['question'] for c in get_poly_event('123',end_cfg)['contracts']]==['Nearest','Later']
+assert 'discoveryMetricsLine(event.discovery_metrics)' in js and 'discoveryMetricsLine(m.discovery_metrics)' in js
+print('FUTURE END SORT AND MATCHED CONTRACT METRICS CHECK: passed')
