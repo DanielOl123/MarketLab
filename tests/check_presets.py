@@ -194,3 +194,9 @@ with patch('app.get',return_value={'events':[closed_event,paused_event,mixed_eve
 with patch('app.get',return_value=closed_event):
     assert get_poly_event('124')['contracts']==[]
 print('ACTIVE TRADEABLE EVENT SEARCH CHECK: passed')
+
+watch_css=Path('static/style.css').read_text()
+assert '.watch{display:flex;flex-direction:column;min-height:120px}' in watch_css
+assert '.watch #saveWatch{margin-top:auto;flex-shrink:0}' in watch_css
+assert 'watchlist:empty+#saveWatch' not in watch_css
+print('WATCHLIST BOTTOM ALIGNMENT CHECK: passed')

@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.34')
+app=FastAPI(title='MarketLab',version='0.9.35')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
