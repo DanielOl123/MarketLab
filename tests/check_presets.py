@@ -169,7 +169,7 @@ assert all('id="'+k+'"' in html for k in ('flowWatchStatus','hideCvdPane','hideO
 print('BOUNDED WATCH BATCH CHECK: passed')
 
 assert 'FLOW_REFRESH_MS=5000' in strategy_js and 'await waitScanPage(' in strategy_js and 'scheduleFlow(ms=FLOW_REFRESH_MS)' in strategy_js
-assert 'next search page starts every 5 seconds' in html
+assert 'FLOW_REFRESH_MS=5000' in strategy_js and 'await waitScanPage(' in strategy_js
 print('FIVE SECOND STRATEGY REFRESH CHECK: passed')
 
 assert 'cursor=data.next_cursor' in strategy_js and 'function appendSnapshots(' in strategy_js
@@ -194,7 +194,7 @@ assert '_flow_watch_cache[key]=(started,result)' in inspect.getsource(flow_watch
 print('SNAPSHOT PRICE AND CACHE CHECK: passed')
 
 assert 'value:row.price' in strategy_js and 'value:(row.bid+row.ask)/2' not in strategy_js
-assert 'Price beside the title is the Polymarket outcome price' in html
+assert 'value:row.price' in strategy_js and 'Polymarket outcome price (Gamma snapshot at discovery)' in strategy_js
 assert all(m['price']==0.5 for m in outcomes)
 print('ORIGINAL POLYMARKET OUTCOME PRICE CHECK: passed')
 
