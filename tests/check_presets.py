@@ -141,3 +141,15 @@ assert 'id="saveWatch"' in html and 'id="watchlist"' in html
 assert "watch=read('watch',[])" in js and "store('watch',watch)" in js and 'function renderWatch()' in js
 assert "const defaults=['market','chart','watch','indicators']" in js
 print('WATCHLIST RESTORATION CHECK: passed')
+
+from app import live_poly_quote
+from unittest.mock import patch
+with patch('app.poly_live_midpoint',return_value=(0.0025,1700000021.25)):
+    q=live_poly_quote('123','1')
+    assert q['quote']==0.0025 and q['quote_time']==1700000021.25 and q['quote_bucket']==1699999980 and q['live']
+assert 'function startQuotePolling()' in js and '2000-(Date.now()-started)' in js
+assert 'function stopQuotePolling()' in js and 'liveQuoteStamp' in js
+assert 'class="chartright"' in html and 'class="chartidentity"' in html
+assert 'indicatorAvailability' not in html and 'indicatorAvailability' not in js
+assert 'timeMode=false' in js and 'partialLast&&i===rows.length-1' in js
+print('INDEPENDENT LIVE QUOTE, UNIFIED CANDLES AND HEADER CHECK: passed')

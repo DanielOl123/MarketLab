@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.28')
+app=FastAPI(title='MarketLab',version='0.9.29')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 # Fail closed on Render if the owner has not configured a strong password.
 # Local development remains usable without credentials.
 _attempts = deque()
+_quote_attempts = deque()
 _login_failures = deque()
 _attempts_lock = threading.Lock()
 _MAX_BODY = 8 * 1024 * 1024
@@ -69,11 +70,14 @@ async def protect(request: Request, call_next):
     if request.url.path.startswith('/api/'):
         now = time.monotonic()
         with _attempts_lock:
-            while _attempts and now - _attempts[0] >= 60:
-                _attempts.popleft()
-            if len(_attempts) >= 120:
+            is_quote=request.url.path=='/api/polymarket/quote'
+            queue=_quote_attempts if is_quote else _attempts
+            limit=180 if is_quote else 120
+            while queue and now - queue[0] >= 60:
+                queue.popleft()
+            if len(queue) >= limit:
                 return JSONResponse({'detail': 'API request limit; retry in one minute'}, status_code=429, headers={'Retry-After': '60'})
-            _attempts.append(now)
+            queue.append(now)
     if request.method == 'POST':
         if request.headers.get('sec-fetch-site') == 'cross-site':
             return JSONResponse({'detail': 'Cross-site requests denied'}, status_code=403)
@@ -606,6 +610,23 @@ def poly_quote(token,slot):
         if 0<=p<=1 and j.get('side'):return p,'last trade (time unavailable)'
     except Exception:pass
     return None,None
+
+@lru_cache(maxsize=256)
+def poly_live_midpoint(token,slot):
+    r=requests.get('https://clob.polymarket.com/midpoint',params={'token_id':token},timeout=(2,3),headers={'Accept':'application/json','User-Agent':'MarketLab/0.9'})
+    r.raise_for_status()
+    price=float(r.json()['mid'])
+    if not math.isfinite(price) or not 0<=price<=1:raise ValueError('Invalid midpoint')
+    return price,time.time()
+
+@app.get('/api/polymarket/quote')
+def live_poly_quote(token:str=Query(min_length=1,max_length=100),fidelity:str=Query(default='60',max_length=8)):
+    if not token.isdigit():raise HTTPException(400,'Invalid outcome token')
+    try:unit,n,_=timeframe(fidelity)
+    except ValueError as exc:raise HTTPException(400,str(exc))
+    try:price,stamp=poly_live_midpoint(token,int(time.time()//2))
+    except Exception:raise HTTPException(502,'Live midpoint unavailable')
+    return {'quote':price,'quote_type':'midpoint','quote_time':stamp,'quote_bucket':bucket(int(stamp),unit,n),'live':True}
 
 @app.get('/api/polymarket')
 def poly(token:str=Query(min_length=1,max_length=100),fidelity:str=Query(default='60',max_length=8),condition:str=Query(default='',max_length=66)):

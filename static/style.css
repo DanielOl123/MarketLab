@@ -31,3 +31,6 @@
 .chart-order{display:flex;gap:6px;align-items:center}.chart-order button{min-width:36px;padding:6px 10px}.embedded .chart-order{display:none!important}
 
 #watchlist:empty{display:none}
+
+.charthead{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:12px 24px}.chartidentity{min-width:0}.chartright{display:flex;flex-direction:column;align-items:flex-end;gap:4px;min-width:0}.charthead .charttools{margin-top:0;justify-content:flex-end}.chartright .price{margin:0;text-align:right}.chartidentity #info{margin-top:4px}.marketcontrols #liveStatus{grid-column:1/-1;justify-self:end;text-align:right}
+@media(max-width:560px){.charthead{grid-template-columns:1fr;gap:8px}.chartright{flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap}.charthead .charttools{justify-content:flex-end}.chartright .price{text-align:left}}
