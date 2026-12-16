@@ -83,14 +83,16 @@ assert 'id="addInd"' not in html and "$('preset').onchange" in js
 assert 'lastValue()' not in js and 'Last · current price' not in js and 'openLastEditor' not in js
 print('INDICATOR PICKER AND PRICE LINE CHECK: passed')
 
-assert 'id="drawTool"' in html and 'if(drawingPointer===null&&!document.hidden' in js
+assert all('id="'+k+'"' not in html for k in ('drawTool','drawColor','drawUndo','drawClear','drawHint','chartRefresh','exportSettings','importSettings','settingsFile'))
+assert 'if(!document.hidden' in js and 'function paintDrawings' not in js and 'function beginDrawing' not in js
+assert 'Search an event, then choose its outcome.' not in js and 'Drag chart to pan' not in html
 assert all('id="'+k+'"' not in html for k in ('refresh','replayToggle','replayPicker','replayControls','freeLayout','resetLayout'))
-assert 'function updateDrawingControls()' in js and 'function startReplay' not in js and 'function wireWindow' not in js
-print('FIXED LAYOUT AND DRAWING UI CHECK: passed')
+assert 'function updateDrawingControls()' not in js and 'function startReplay' not in js and 'function wireWindow' not in js
+print('SIMPLIFIED CHART UI CHECK: passed')
 
-assert 'drawingPointer!==null||pointers.size||e.isPrimary===false' in js and 'getCoalescedEvents' in js
+assert 'function zoomX(' in js and 'function zoomY(' in js and 'pointers.size===2' in js
 assert 'touch-action:none' in (static/'style.css').read_text()
-print('MOBILE DRAWING CHECK: passed')
+print('MOBILE PAN AND ZOOM CHECK: passed')
 
 assert "legacyPeriodVariants=new Set(['ema20','ema50','ema200','sma50','sma200'])" in js
 assert 'if(!isCatalogPreset(k)||!isAvailable(k)' in js
@@ -118,3 +120,10 @@ assert 'id="strategiesToggle"' not in html and 'id="flowIndicatorPanes"' not in 
 assert 'strategies.js' not in html and not (static/'strategies.js').exists()
 assert not any(getattr(route,'path','').startswith('/api/strategies/') for route in app.routes)
 print('RETIRED STRATEGY REMOVAL CHECK: passed')
+
+from app import poly_end_date
+assert poly_end_date({'endDate':'2026-12-31T12:00:00Z'})=='2026-12-31T12:00:00+00:00'
+assert poly_end_date({'endDateIso':'2026-12-31'})=='2026-12-31'
+assert poly_end_date({'endDate':'bad'}) is None and poly_end_date({}) is None
+assert 'Timeframe: ' in js and ' · Ends: ' in js
+print('MARKET END DATE CHECK: passed')
