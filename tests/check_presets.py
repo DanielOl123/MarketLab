@@ -128,7 +128,7 @@ assert poly_end_date({'endDate':'bad'}) is None and poly_end_date({}) is None
 assert 'Timeframe: ' in js and ' · Ends: ' in js
 print('MARKET END DATE CHECK: passed')
 
-assert 'data-block="watch"' not in html and 'Your saved markets appear here.' not in js and 'Choose an available indicator.' not in js
+assert 'data-block="watch"' in html and 'Your saved markets appear here.' not in js and 'Choose an available indicator.' not in js
 assert 'function formatEndDate(value)' in js and 'dateStyle:' not in js
 assert 'function normalizedChartOrder(' in js and 'function moveChart(' in js and 'function saveChartOrder(' in js
 assert 'p.style.order=String(index*4)' in js and 'mainChartOrder' in html
@@ -136,3 +136,8 @@ print('DATE FORMAT AND CHART ORDER CHECK: passed')
 
 assert 'id="latest"' not in html and "$('latest')" not in js
 print('LATEST BUTTON REMOVAL CHECK: passed')
+
+assert 'id="saveWatch"' in html and 'id="watchlist"' in html
+assert "watch=read('watch',[])" in js and "store('watch',watch)" in js and 'function renderWatch()' in js
+assert "const defaults=['market','chart','watch','indicators']" in js
+print('WATCHLIST RESTORATION CHECK: passed')

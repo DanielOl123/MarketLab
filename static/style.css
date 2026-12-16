@@ -28,4 +28,6 @@
 .market-link{display:block;width:fit-content;margin:4px 0 7px;color:var(--accent);font-size:13px;text-decoration:underline;text-underline-offset:3px}.market-link[hidden]{display:none!important}
 
 
-.indicators{grid-column:1/-1}.chart-order{display:flex;gap:6px;align-items:center}.chart-order button{min-width:36px;padding:6px 10px}.embedded .chart-order{display:none!important}
+.chart-order{display:flex;gap:6px;align-items:center}.chart-order button{min-width:36px;padding:6px 10px}.embedded .chart-order{display:none!important}
+
+#watchlist:empty{display:none}
