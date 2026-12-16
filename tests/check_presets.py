@@ -147,9 +147,22 @@ from unittest.mock import patch
 with patch('app.poly_live_midpoint',return_value=(0.0025,1700000021.25)):
     q=live_poly_quote('123','1')
     assert q['quote']==0.0025 and q['quote_time']==1700000021.25 and q['quote_bucket']==1699999980 and q['live']
-assert 'function startQuotePolling()' in js and '2000-(Date.now()-started)' in js
+assert 'function startQuotePolling()' in js and '1000-(Date.now()-started)' in js
 assert 'function stopQuotePolling()' in js and 'liveQuoteStamp' in js
 assert 'class="chartright"' in html and 'class="chartidentity"' in html
 assert 'indicatorAvailability' not in html and 'indicatorAvailability' not in js
 assert 'timeMode=false' in js and 'partialLast&&i===rows.length-1' in js
 print('INDEPENDENT LIVE QUOTE, UNIFIED CANDLES AND HEADER CHECK: passed')
+
+from app import live_kraken_quote, live_ibkr_quote
+with patch('app.kraken_live_ticker',return_value=(12345.0,1700000021.25)), patch('app.kraken_pairs',return_value=[{'id':'BTCUSDC','ticker_key':'BTCUSDC','label':'BTC/USDC','quote_unit':'USDC'}]):
+    q=live_kraken_quote('BTCUSDC','1')
+    assert q['quote']==12345.0 and q['price_usdc']==12345.0 and q['quote_bucket']==1699999980 and q['live']
+with patch.dict('os.environ',{'IBKR_GATEWAY_URL':'https://example.invalid'}), patch('app.requests.get') as request:
+    request.return_value.json.return_value=[{'conid':123,'31':'42.5','6509':'RpB'}]
+    assert live_ibkr_quote(123,'1')['live']
+    request.return_value.json.return_value=[{'conid':123,'31':'42.5','6509':'DpB'}]
+    assert not live_ibkr_quote(123,'1')['live']
+assert 'function quoteURL(' in js and 'wss://ws.kraken.com/v2' in js and 'wss://ws-subscriptions-clob.polymarket.com/ws/market' in js
+assert 'function nextQuotePreview(previous,bucket,stamp,price,maximum=1)' in js
+print('UNIFIED PROVIDER QUOTE CHECK: passed')

@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.29')
+app=FastAPI(title='MarketLab',version='0.9.30')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -70,9 +70,9 @@ async def protect(request: Request, call_next):
     if request.url.path.startswith('/api/'):
         now = time.monotonic()
         with _attempts_lock:
-            is_quote=request.url.path=='/api/polymarket/quote'
+            is_quote=request.url.path in ('/api/polymarket/quote','/api/kraken/quote','/api/ibkr/quote')
             queue=_quote_attempts if is_quote else _attempts
-            limit=180 if is_quote else 120
+            limit=300 if is_quote else 120
             while queue and now - queue[0] >= 60:
                 queue.popleft()
             if len(queue) >= limit:
@@ -353,6 +353,35 @@ def kraken_raw(pair,base,slot):
     data=next(v for k,v in j['result'].items() if k!='last')
     return [dict(row(x[0],x[1],x[2],x[3],x[4],x[6]),turnover=float(x[5])*float(x[6])) for x in data]
 
+@lru_cache(maxsize=128)
+def kraken_live_ticker(pair,slot):
+    r=requests.get('https://api.kraken.com/0/public/Ticker',params={'pair':pair},timeout=(2,3))
+    r.raise_for_status()
+    payload=r.json()
+    if payload.get('error'):raise ValueError('Ticker unavailable')
+    result=payload['result']
+    if len(result)!=1:raise ValueError('Unexpected ticker')
+    price=ticker_price(next(iter(result.values())))
+    if price is None or price<=0:raise ValueError('Ticker price unavailable')
+    return price,time.time()
+
+@app.get('/api/kraken/quote')
+def live_kraken_quote(pair:str=Query(min_length=1,max_length=30),fidelity:str=Query(default='60',max_length=8)):
+    if not pair.replace('/','').replace('-','').isalnum():raise HTTPException(400,'Invalid symbol')
+    try:unit,n,_=timeframe(fidelity)
+    except ValueError as exc:raise HTTPException(400,str(exc))
+    try:
+        price,stamp=kraken_live_ticker(pair.upper(),int(time.time()))
+        key=pair.upper().replace('/','').replace('-','')
+        m=next((x for x in kraken_pairs(int(time.time()//300)) if key in (x['id'].upper(),x['ticker_key'].upper(),x['label'].upper().replace('/',''))),None)
+        currency=m['quote_unit'] if m else None
+        rate=1.0 if currency=='USDC' else None
+        if currency and rate is None:
+            try:rate=kraken_price_context(int(time.time()//5))[1].get(currency)
+            except Exception:pass
+        return {'quote':price,'quote_type':'last trade','quote_time':stamp,'quote_bucket':bucket(int(stamp),unit,n),'live':True,'price_unit':currency,'usdc_rate':rate,'price_usdc':price*rate if rate is not None else None,'ws_symbol':m['label'] if m else None}
+    except Exception:raise HTTPException(502,'Kraken live quote unavailable')
+
 @app.get('/api/kraken')
 def kraken(pair:str=Query(default='XBTUSD',min_length=1,max_length=30),interval:str=Query(default='60',max_length=8)):
     try:
@@ -624,7 +653,7 @@ def live_poly_quote(token:str=Query(min_length=1,max_length=100),fidelity:str=Qu
     if not token.isdigit():raise HTTPException(400,'Invalid outcome token')
     try:unit,n,_=timeframe(fidelity)
     except ValueError as exc:raise HTTPException(400,str(exc))
-    try:price,stamp=poly_live_midpoint(token,int(time.time()//2))
+    try:price,stamp=poly_live_midpoint(token,int(time.time()))
     except Exception:raise HTTPException(502,'Live midpoint unavailable')
     return {'quote':price,'quote_type':'midpoint','quote_time':stamp,'quote_bucket':bucket(int(stamp),unit,n),'live':True}
 
@@ -671,6 +700,23 @@ def poly(token:str=Query(min_length=1,max_length=100),fidelity:str=Query(default
             'volume_unit':'shares' if kind=='poly_ohlcv' else None,'turnover_unit':'USDC' if kind=='poly_ohlcv' else None,'quote':quote,'quote_type':quote_type,'quote_time':quote_time,'quote_bucket':bucket(quote_time,unit,n) if quote_time is not None else None,'updated':now,'trade_time':trade_time,'archive':archive,'first_trade_time':int(trades[0][0]) if trades else None,'bar_seconds':n*60 if unit=='minute' else n*604800 if unit=='week' else n*2629746,
             'live':quote_type=='midpoint','quote_available':quote is not None,
             'notice':None if len(rows)>=2 else 'Limited history at this interval; try another timeframe.'}
+
+@app.get('/api/ibkr/quote')
+def live_ibkr_quote(conid:int=Query(gt=0),fidelity:str=Query(default='60',max_length=8)):
+    base=os.getenv('IBKR_GATEWAY_URL')
+    if not base:raise HTTPException(503,'Interactive Brokers is not connected yet. Configure its authenticated gateway first.')
+    try:unit,n,_=timeframe(fidelity)
+    except ValueError as exc:raise HTTPException(400,str(exc))
+    try:
+        r=requests.get(base.rstrip('/')+'/iserver/marketdata/snapshot',params={'conids':str(conid),'fields':'31,6509'},timeout=(2,4),verify=os.getenv('IBKR_CA_BUNDLE') or True)
+        r.raise_for_status()
+        item=next((v for v in r.json() if isinstance(v,dict) and str(v.get('conid'))==str(conid)),{})
+        price=finite_price(item.get('31'))
+        if price is None or price<=0:raise ValueError('Quote not ready')
+        mode=str(item.get('6509') or '')[:1]
+        stamp=time.time()
+        return {'quote':price,'quote_type':'last trade','quote_time':stamp,'quote_bucket':bucket(int(stamp),unit,n),'live':mode=='R','availability':mode}
+    except Exception:raise HTTPException(502,'IBKR snapshot unavailable; check session and market data subscription')
 
 @app.get('/api/ibkr')
 def ibkr(conid:int,period:str='1m',bar:str='1h'):
