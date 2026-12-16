@@ -259,3 +259,22 @@ with patch('app.get',return_value=dated),patch('app.time.time',return_value=fixe
     assert [c['question'] for c in get_poly_event('123',end_cfg)['contracts']]==['Nearest','Later']
 assert 'discoveryMetricsLine(event.discovery_metrics)' in js and 'discoveryMetricsLine(m.discovery_metrics)' in js
 print('FUTURE END SORT AND MATCHED CONTRACT METRICS CHECK: passed')
+
+# Batches follow every opaque cursor without dropping events; failed pages retain their cursor.
+with patch('app.get',side_effect=[{'events':[dated],'next_cursor':'cursor-A'},{'events':[{**dated,'id':'124'}],'next_cursor':'cursor-B'},{'events':[{**dated,'id':'125'}],'next_cursor':None}]) as upstream,patch('app.time.time',return_value=fixed_now):
+    batch_result=discover_poly('',end_cfg,'',4)
+    assert batch_result['pages']==3 and batch_result['scanned']==3 and batch_result['next_cursor'] is None
+    assert {x['event_id'] for x in batch_result['items']}=={'123','124','125'}
+    assert 'after_cursor' not in upstream.call_args_list[0].args[1]
+    assert upstream.call_args_list[1].args[1]['after_cursor']=='cursor-A'
+    assert upstream.call_args_list[2].args[1]['after_cursor']=='cursor-B'
+with patch('app.get',side_effect=[{'events':[dated],'next_cursor':'retry-me'},RuntimeError('network')]),patch('app.time.time',return_value=fixed_now):
+    batch_result=discover_poly('',end_cfg,'',4)
+    assert batch_result['pages']==1 and batch_result['next_cursor']=='retry-me' and batch_result['page_error']
+    assert batch_result['items'][0]['event_id']=='123'
+with patch('app.get',side_effect=[{'events':[event],'pagination':{'hasMore':True}},{'events':[{**event,'id':'126'}],'pagination':{'hasMore':False}}]) as upstream:
+    result=discover_poly('example',cfg,'2',4)
+    assert result['pages']==2 and result['next_cursor'] is None and len(result['items'])==2
+    assert upstream.call_args_list[1].args[1]['page']==3
+assert "batch:first?'1':'4'" in js and 'controller.signal' in js and 'if(first||data.items.length)showDiscoveryEvents' in js
+print('BATCHED DISCOVERY AND CURSOR CONTINUITY CHECK: passed')

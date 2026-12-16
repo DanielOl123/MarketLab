@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.40')
+app=FastAPI(title='MarketLab',version='0.9.41')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -100,8 +100,15 @@ async def protect(request: Request, call_next):
     return response
 
 
+_gamma_connections=threading.local()
 def get(url,params=None):
-    r=requests.get(url,params=params,timeout=(4,9),headers={'Accept':'application/json','User-Agent':'MarketLab/0.6'});r.raise_for_status();return r.json()
+    # Reuse the Gamma HTTPS connection within each worker; never share sessions across threads.
+    requester=requests
+    if url.startswith('https://gamma-api.polymarket.com/'):
+        if not hasattr(_gamma_connections,'session'):
+            _gamma_connections.session=requests.Session()
+        requester=_gamma_connections.session
+    r=requester.get(url,params=params,timeout=(4,9),headers={'Accept':'application/json','User-Agent':'MarketLab/0.6'});r.raise_for_status();return r.json()
 
 def row(t,o,h,l,c,v):return dict(time=int(t),open=float(o),high=float(h),low=float(l),close=float(c),volume=float(v))
 
@@ -615,34 +622,52 @@ def poly_discovery_contracts(event,config,now=None):
             positions=discovery_sort(positions,config)
             result.append({**contract,'positions':positions,'sort_value':positions[0]['sort_value'],'discovery_metrics':snapshot})
     return discovery_sort(result,config)
+def poly_discovery_page(q,config,cursor,now):
+    if q.strip():
+        page=int(cursor or '1')
+        if page<1:raise ValueError('Invalid page')
+        data=get('https://gamma-api.polymarket.com/public-search',{'q':q.strip(),'limit_per_type':50,'page':page,'search_profiles':'false','search_tags':'false'})
+        events=data.get('events') or []
+        pagination=data.get('pagination') or {}
+        next_cursor=str(page+1) if pagination.get('hasMore') and events else None
+    else:
+        params={'closed':'false','limit':100,'order':'id','ascending':'true'}
+        if cursor:params['after_cursor']=cursor
+        data=get('https://gamma-api.polymarket.com/events/keyset',params)
+        events=data['events'];next_cursor=data.get('next_cursor') or None
+    result=[]
+    for event in events:
+        summary=poly_event_summary(event)
+        if not summary:continue
+        contracts=poly_discovery_contracts(event,config,now)
+        if not contracts:continue
+        representative=contracts[0]
+        result.append({**summary,'match_count':sum(len(c['positions']) for c in contracts),'sort_value':summary['label'].lower() if config['sort']=='name' else representative['sort_value'],'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']})
+    return result,next_cursor,len(events)
+
 @app.get('/api/polymarket/discover')
-def discover_poly(q:str='',filters:str='',cursor:str=''):
+def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1):
     config=discovery_config(filters,'polymarket')
-    if len(q)>100 or len(cursor)>2000:raise HTTPException(400,'Invalid discovery request')
-    try:
-        if q.strip():
-            page=int(cursor or '1')
-            if page<1:raise ValueError('Invalid page')
-            data=get('https://gamma-api.polymarket.com/public-search',{'q':q.strip(),'limit_per_type':50,'page':page,'search_profiles':'false','search_tags':'false'})
-            events=data.get('events') or []
-            pagination=data.get('pagination') or {}
-            next_cursor=str(page+1) if pagination.get('hasMore') and events else None
-        else:
-            params={'closed':'false','limit':100,'order':'id','ascending':'true'}
-            if cursor:params['after_cursor']=cursor
-            data=get('https://gamma-api.polymarket.com/events/keyset',params)
-            events=data['events'];next_cursor=data.get('next_cursor') or None
-        result=[];now=time.time()
-        for event in events:
-            summary=poly_event_summary(event)
-            if not summary:continue
-            contracts=poly_discovery_contracts(event,config,now)
-            if not contracts:continue
-            representative=contracts[0]
-            result.append({**summary,'match_count':sum(len(c['positions']) for c in contracts),'sort_value':summary['label'].lower() if config['sort']=='name' else representative['sort_value'],'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']})
-        return {'items':discovery_sort(result,config),'next_cursor':next_cursor,'scanned':len(events)}
-    except HTTPException:raise
-    except Exception:raise HTTPException(502,'Polymarket discovery page unavailable')
+    if len(q)>100 or len(cursor)>2000 or not 1<=batch<=4:raise HTTPException(400,'Invalid discovery request')
+    found={};scanned=0;pages=0;seen={cursor};page_error=None
+    started=time.monotonic();now=time.time()
+    # Cursor pages must be fetched in sequence. Batch them on the server to avoid browser round trips.
+    for _ in range(batch):
+        try:
+            items,next_cursor,count=poly_discovery_page(q,config,cursor,now)
+            if next_cursor and next_cursor in seen:raise ValueError('Repeated search page')
+        except HTTPException:raise
+        except Exception:
+            if not pages:raise HTTPException(502,'Polymarket discovery page unavailable')
+            page_error='Polymarket discovery page unavailable'
+            break
+        for item in items:found[item['event_id']]=item
+        scanned+=count;pages+=1;cursor=next_cursor
+        if not cursor:break
+        seen.add(cursor)
+        # Keep each batch short and let the browser stop before requesting more pages.
+        if time.monotonic()-started>=4:break
+    return {'items':discovery_sort(list(found.values()),config),'next_cursor':cursor,'scanned':scanned,'pages':pages,'page_error':page_error}
 @app.get('/api/kraken/discover')
 def discover_kraken(q:str='',filters:str=''):
     config=discovery_config(filters,'kraken')
