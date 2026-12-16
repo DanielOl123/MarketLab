@@ -1,6 +1,6 @@
 # MarketLab — research MVP
 
-Personal multi-market research terminal. Read-only market data and simulated trading; no live orders or brokerage credentials stored. This is a prototype, not a production-ready cloud service.
+Personal multi-market research terminal. Read-only market data and simulated trading; no live orders or brokerage credentials stored. As of v0.9.24, the dedicated Polymarket strategy scanner (Order Flow / Volume Breakout) has been retired; the ordinary chart and indicator workspace remains available. This is a prototype, not a production-ready cloud service.
 
 ## Free cloud deployment (Render)
 
@@ -202,3 +202,7 @@ Polymarket charts keep the actual executed-trade OHLCV rows unchanged, but rende
 
 ## v0.9.21
 Restore a minimum 24-hour trading volume of $10,000 using Gamma volume24hr (not lifetime volume). Include the exact boundary, exclude missing or lower volume before requesting order books or trades, and retain the 72-hour expiry filter, ascending expiry sort, unlimited immutable discovery results, and five-second next-page cadence. No early pagination stop on low-volume markets because the pages are ordered by expiry.
+
+
+### v0.9.24
+Removed the dedicated Polymarket strategy scanner, its configuration and live strategy panes, and its API routes. General market search, charts, formula indicators and watchlists remain unchanged. Earlier strategy entries are historical release notes.
