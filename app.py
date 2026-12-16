@@ -787,7 +787,7 @@ def discover_kraken(q:str='',filters:str=''):
             category=pair['quote_unit'].lower()
             metrics={'category':{category,'other' if category not in ('usdc','usd','eur') else category},'volume':item['volume24h'],'price':item['price'],'spread':spread}
             if not metric_matches(metrics,config['filters'],time.time()):continue
-            values=discovery_sort_values(metrics,item['label'],config)
+            values=discovery_sort_values(metrics,str(item.get('label') or pair.get('label') or item.get('id') or pair.get('id') or ''),config)
             result.append({**item,'sort_value':values[0],'sort_values':values})
         return discovery_sort(result,config)
     except HTTPException:raise
