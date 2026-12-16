@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.45')
+app=FastAPI(title='MarketLab',version='0.9.46')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -554,10 +554,17 @@ def discovery_config(raw,source):
                 number=discovery_number(value)
                 if number is None or number<0 or (key=='end' and number==0):raise ValueError()
                 result[key]=number
-        sort=data.get('sort','name' if source=='ibkr' else 'volume')
-        direction=data.get('direction','desc')
-        if sort not in DISCOVERY_SORT[source] or direction not in ('asc','desc'):raise ValueError()
-        return {'filters':result,'sort':sort,'direction':direction}
+        sorts=data.get('sorts')
+        if sorts is None:
+            sorts=[{'key':data.get('sort','name' if source=='ibkr' else 'volume'),'direction':data.get('direction','desc')}]
+        if not isinstance(sorts,list) or not 1<=len(sorts)<=len(DISCOVERY_SORT[source]):raise ValueError()
+        rules=[];seen=set()
+        for rule in sorts:
+            if not isinstance(rule,dict):raise ValueError()
+            key=rule.get('key');direction=rule.get('direction')
+            if not isinstance(key,str) or key not in DISCOVERY_SORT[source] or key in seen or direction not in ('asc','desc'):raise ValueError()
+            seen.add(key);rules.append({'key':key,'direction':direction})
+        return {'filters':result,'sort':rules[0]['key'],'direction':rules[0]['direction'],'sorts':rules}
     except (ValueError,TypeError,KeyError):raise HTTPException(400,'Invalid filter or sort settings')
 def discovery_categories(event,market):
     values=set()
@@ -587,10 +594,19 @@ def metric_matches(metrics,filters,now):
             if v>target:return False
         elif v<target:return False
     return True
-def discovery_sort(items,config,key=lambda x:x.get('sort_value')):
-    known=[x for x in items if key(x) is not None]
-    unknown=[x for x in items if key(x) is None]
-    return sorted(known,key=key,reverse=config['direction']=='desc')+unknown
+def discovery_sort_values(metrics,name,config):
+    return [name.lower() if r['key']=='name' else metrics.get(r['key']) for r in config['sorts']]
+def discovery_sort(items,config):
+    # Stable lexicographic sorting, independently directed, missing values always last.
+    ordered=list(items)
+    for i in range(len(config['sorts'])-1,-1,-1):
+        def key(item):
+            values=item.get('sort_values')
+            return values[i] if isinstance(values,list) and i<len(values) else item.get('sort_value') if i==0 else None
+        known=[x for x in ordered if key(x) is not None]
+        unknown=[x for x in ordered if key(x) is None]
+        ordered=sorted(known,key=key,reverse=config['sorts'][i]['direction']=='desc')+unknown
+    return ordered
 def poly_discovery_volume(m):
     return discovery_number(m.get('volume24hr',m.get('volume_24hr')))
 def poly_discovery_spread(m):
@@ -615,7 +631,7 @@ def poly_discovery_prefilter(m,config,now,end):
     if 'end' in filters and not now<=end<=now+filters['end']*86400:return False
     return True
 
-def poly_discovery_contracts(event,config,now=None):
+def poly_discovery_contracts(event,config,now=None,event_ranking=False):
     if now is None:now=time.time()
     contracts=poly_event_contracts(event)
     raw={str(m.get('id') or m.get('conditionId') or (m.get('clobTokenIds') or [''])[0]):m for m in event.get('markets') or [] if isinstance(m,dict)}
@@ -647,15 +663,15 @@ def poly_discovery_contracts(event,config,now=None):
         for pos in contract['positions']:
             metrics={**common,'price':pos['price']*100 if pos['price'] is not None else None}
             if not metric_matches(metrics,config['filters'],now):continue
-            value=pos['label'].lower() if config['sort']=='name' else metrics.get(config['sort'])
-            positions.append({**pos,'sort_value':value})
+            values=discovery_sort_values(metrics,str(event.get('title') or pos['label']) if event_ranking else pos['label'],config)
+            positions.append({**pos,'sort_value':values[0],'sort_values':values})
         if positions:
             positions=discovery_sort(positions,config)
-            result.append({**contract,'positions':positions,'sort_value':positions[0]['sort_value'],'discovery_metrics':snapshot})
+            result.append({**contract,'positions':positions,'sort_value':positions[0]['sort_value'],'sort_values':positions[0]['sort_values'],'discovery_metrics':snapshot})
     return discovery_sort(result,config)
 
 def discovery_market_mode(q,config):
-    return not q.strip() and config['sort']=='end' and config['direction']=='asc'
+    return not q.strip() and ('end' in config['filters'] or (config['sort']=='end' and config['direction']=='asc'))
 def market_discovery_cursor(cursor,now):
     import json
     if not cursor:return '',now,None
@@ -663,10 +679,10 @@ def market_discovery_cursor(cursor,now):
     after=state['after'];since=discovery_number(state['since']);last=discovery_number(state['last'])
     if not isinstance(after,str) or not after or since is None or since>now+60 or (last is not None and last<since):raise ValueError('Invalid market cursor')
     return after,since,last
-def merge_market_discovery(old,new):
+def merge_market_discovery(old,new,config):
     if old is None:return new
-    # Keep the representative of the earliest matching contract, never a later duplicate.
-    representative=old if old['sort_value']<=new['sort_value'] else new
+    # The representative is the best single matching contract under all requested priorities.
+    representative=discovery_sort([old,new],config)[0]
     ids=sorted(set(old['matched_position_ids'])|set(new['matched_position_ids']))
     return {**representative,'matched_position_ids':ids,'match_count':len(ids)}
 def poly_market_discovery_page(config,cursor,now):
@@ -706,12 +722,12 @@ def poly_market_discovery_page(config,cursor,now):
             candidates=[({}, {'event_id':'m-'+mid,'label':label,'closed':False,'end_date':poly_end_date(m)})]
         for e,summary in candidates:
             if not summary:continue
-            contracts=poly_discovery_contracts({**e,'markets':[m]},config,since)
+            contracts=poly_discovery_contracts({**e,'title':summary['label'],'markets':[m]},config,since,event_ranking=True)
             if not contracts:continue
             representative=contracts[0]
             ids=sorted({v['id'] for c in contracts for v in c['positions']})
-            item={**summary,'match_count':len(ids),'matched_position_ids':ids,'sort_value':representative['sort_value'],'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']}
-            eid=summary['event_id'];result[eid]=merge_market_discovery(result.get(eid),item)
+            item={**summary,'match_count':len(ids),'matched_position_ids':ids,'sort_value':representative['sort_value'],'sort_values':representative['sort_values'],'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']}
+            eid=summary['event_id'];result[eid]=merge_market_discovery(result.get(eid),item,config)
     next_cursor=json.dumps({'after':next_after,'since':since,'last':last},separators=(',',':')) if next_after and not past_cutoff else None
     return list(result.values()),next_cursor,len(markets)
 
@@ -733,10 +749,10 @@ def poly_discovery_page(q,config,cursor,now):
     for event in events:
         summary=poly_event_summary(event)
         if not summary:continue
-        contracts=poly_discovery_contracts(event,config,now)
+        contracts=poly_discovery_contracts(event,config,now,event_ranking=True)
         if not contracts:continue
         representative=contracts[0]
-        result.append({**summary,'match_count':sum(len(c['positions']) for c in contracts),'sort_value':summary['label'].lower() if config['sort']=='name' else representative['sort_value'],'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']})
+        result.append({**summary,'match_count':sum(len(c['positions']) for c in contracts),'sort_value':representative['sort_value'],'sort_values':representative['sort_values'],'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']})
     return result,next_cursor,len(events)
 
 @app.get('/api/polymarket/discover')
@@ -771,7 +787,8 @@ def discover_kraken(q:str='',filters:str=''):
             category=pair['quote_unit'].lower()
             metrics={'category':{category,'other' if category not in ('usdc','usd','eur') else category},'volume':item['volume24h'],'price':item['price'],'spread':spread}
             if not metric_matches(metrics,config['filters'],time.time()):continue
-            result.append({**item,'sort_value':item['label'].lower() if config['sort']=='name' else metrics.get(config['sort'])})
+            values=discovery_sort_values(metrics,item['label'],config)
+            result.append({**item,'sort_value':values[0],'sort_values':values})
         return discovery_sort(result,config)
     except HTTPException:raise
     except Exception:raise HTTPException(502,'Kraken discovery unavailable')

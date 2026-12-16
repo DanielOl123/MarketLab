@@ -301,7 +301,7 @@ with patch('app.get',return_value={'markets':[dated_market(35,'Standalone','2026
     assert discover_poly('',end_cfg,'')['items'][0]['event_id']=='m-35'
 with patch('app.get',return_value=dated_market(35,'Standalone','2026-12-17T12:00:00Z',6000,.02)),patch('app.time.time',return_value=fixed_now):
     assert len(get_poly_event('m-35',end_cfg)['contracts'])==1
-assert 'mergeDiscoveryEvent(found.get(item.event_id),item)' in js
+assert 'mergeDiscoveryEvent(found.get(item.event_id),item,config)' in js
 print('UPSTREAM MARKET END ORDER AND GROUPED CURSOR CHECK: passed')
 
 # Speed optimizations preserve exact matches and skip decoding rejected markets.
@@ -340,3 +340,35 @@ assert "end:['End','number','Within (hours)',3]" in js and "end:'End'" in js and
 assert 'discover-parallel' not in js and 'discover-parallel' not in Path('app.py').read_text()
 assert 'batch:first' not in js and 'Math.max(0,650-' in js
 print('SINGLE STREAM, CUSTOM END HOURS AND FIXED CUTOFF CHECK: passed')
+
+# Multi-level sorting, mixed directions, null-last, and best grouped representative.
+from app import discovery_sort,merge_market_discovery,discovery_market_mode
+multi=json.dumps({'filters':{'end':3,'volume':5000,'spread':3},'sorts':[{'key':'end','direction':'asc'},{'key':'volume','direction':'desc'},{'key':'spread','direction':'asc'}]})
+rules=discovery_config(multi,'polymarket')
+assert rules['sort']=='end' and rules['direction']=='asc'
+assert discovery_market_mode('',rules)
+assert [v['id'] for v in discovery_sort([{'id':'missing','sort_values':[1,None,0]},{'id':'wide','sort_values':[1,6000,3]},{'id':'tight','sort_values':[1,6000,1]},{'id':'high','sort_values':[1,9000,3]},{'id':'later','sort_values':[2,20000,0]}],rules)]==['high','tight','wide','missing','later']
+same_early=with_parent(dated_market(61,'Higher volume same date','2026-12-17T12:00:00Z',9500,.03),123)
+same_tight=with_parent(dated_market(62,'Tighter same date','2026-12-17T12:00:00Z',9500,.01),123)
+with patch('app.get',side_effect=[{'markets':[early],'next_cursor':'A'},{'markets':[same_early,same_tight,other],'next_cursor':None}]),patch('app.time.time',return_value=fixed_now):
+    first=discover_poly('',multi,'')
+    second=discover_poly('',multi,first['next_cursor'])
+    merged=merge_market_discovery(first['items'][0],second['items'][0],rules)
+    assert merged['matching_contract']=='Tighter same date' and merged['match_count']==6
+    assert merged['sort_values'][1:]==[9500.0,1.0]
+volume_first=json.dumps({'filters':{'end':3},'sorts':[{'key':'volume','direction':'desc'},{'key':'end','direction':'asc'}]})
+assert discovery_market_mode('',discovery_config(volume_first,'polymarket'))
+with patch('app.get',return_value={'markets':[early,other,same_early]}) as upstream,patch('app.time.time',return_value=fixed_now):
+    # Dates in API order; sorting by volume takes place locally.
+    upstream.return_value={'markets':[early,same_early,other]}
+    ranked=discover_poly('',volume_first,'')['items']
+    assert ranked[0]['event_id']=='123' and ranked[0]['matching_contract']=='Higher volume same date'
+    assert upstream.call_args.args[1]['end_date_max']=='2026-12-19T19:00:00+00:00'
+for bad in [[{'key':'end','direction':'asc'},{'key':'end','direction':'desc'}],[],[{'key':'not-real','direction':'asc'}]]:
+    try:discovery_config(json.dumps({'sorts':bad}),'polymarket')
+    except Exception as exc:assert exc.status_code==400
+    else:raise AssertionError('Invalid sort list accepted')
+krules=discovery_config(json.dumps({'sorts':[{'key':'spread','direction':'asc'},{'key':'volume','direction':'desc'}]}),'kraken')
+assert len(krules['sorts'])==2
+assert 'id="sortRows"' in html and 'id="addSort"' in html and 'function compareDiscovery(' in js and 'Then by' in js
+print('MULTI-CRITERIA SORT, PRIORITY AND GROUP MERGE CHECK: passed')
