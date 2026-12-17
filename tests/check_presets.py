@@ -428,50 +428,9 @@ assert 'Find an event' in html and "s==='polymarket'?'Find an event':'Find a mar
 assert "if(s==='polymarket')return searchPolyDiscovery(q,gen)" in js and "eventPayload=q?'':payload" in js
 print('EXPLICIT EVENT TITLE SEARCH AND EMPTY GENERAL DISCOVERY CHECK: passed')
 
-# New UI End mode: both event streams, status validation, consistent filter and ranking metric.
-from app import event_end_timing,event_start_timestamp
-now_iso=datetime.fromtimestamp(fixed_now,timezone.utc).isoformat()
-event_end_cfg=json.dumps({'api_order':True,'event_end_sort':True,'filters':{'end':2,'volume':5000},'sorts':[{'key':'end','direction':'asc'}]})
-def scheduled_event(eid,start,live=False,ended=False,slug='atp-example',end='2026-12-23T12:00:00Z'):
-    m={**sample_event['markets'][0],'endDate':end,'volume24hr':10000,'liquidity':9000,'spread':.01}
-    return {'id':str(eid),'title':'Match '+str(eid),'slug':slug,'startTime':start,'live':live,'ended':ended,'endDate':end,'markets':[m]}
-playing=scheduled_event(910,'2026-12-16T18:00:00Z',True)
-soon=scheduled_event(911,'2026-12-16T19:30:00Z')
-later_game=scheduled_event(912,'2026-12-17T19:00:00Z')
-finished=scheduled_event(913,'2026-12-16T18:00:00Z',True,True)
-unknown=scheduled_event(914,'2026-12-16T17:00:00Z')
-assert event_end_timing(playing,fixed_now)['expected_end']==fixed_now+3600
-assert event_end_timing(playing,fixed_now)['estimated_end']
-assert event_end_timing(finished,fixed_now) is None and event_end_timing(unknown,fixed_now) is None
-assert event_start_timestamp({'startDate':'2026-12-18T19:00:00Z'}) is None
-with patch('app.get',side_effect=[{'events':[playing,finished,unknown],'next_cursor':'L'},{'events':[playing]},{'events':[later_game,soon,playing,unknown]}]) as upstream,patch('app.time.time',return_value=fixed_now):
-    first=discover_poly('',event_end_cfg,'')
-    second=discover_poly('',event_end_cfg,first['next_cursor'])
-    third=discover_poly('',event_end_cfg,second['next_cursor'])
-    assert first['scan_unit']=='events' and [e['event_id'] for e in first['items']]==['910']
-    assert [e['event_id'] for e in third['items']]==['911','912'] and json.loads(third['next_cursor'])['phase']=='deadline'
-    assert upstream.call_args_list[0].args[1]['live']=='true'
-    assert upstream.call_args_list[1].args[1]['after_cursor']=='L'
-    assert upstream.call_args_list[2].args[1]['start_time_min']==now_iso
-    assert all('end_date_max' not in c.args[1] for c in upstream.call_args_list)
-    assert first['items'][0]['discovery_metrics']['end_date']=='2026-12-16T20:00:00+00:00'
-with patch('app.get',return_value=playing),patch('app.time.time',return_value=fixed_now):
-    assert len(get_poly_event('910',event_end_cfg)['contracts'])==1
-assert "const polySortLabels={end:'End',volume:'Volume 24h',liquidity:'Liquidity'}" in js
-assert 'if(config.event_end_sort)config.api_order=false' in js
-print('EVENT END LIVE AND UPCOMING STREAMS, FILTERS, RANKING AND POSITIONS CHECK: passed')
-
-# Verify reverse order and non-sport event dates, with no artificial live priority.
-from app import discovery_sort
-assert [e['event_id'] for e in discovery_sort(first['items']+third['items'],discovery_config(event_end_cfg,'polymarket'))]==['910','911','912']
-reverse_cfg=discovery_config(event_end_cfg.replace('"asc"','"desc"'),'polymarket')
-assert [e['event_id'] for e in discovery_sort(first['items']+third['items'],reverse_cfg)]==['912','911','910']
-non_sport=scheduled_event(915,'2026-12-17T19:00:00Z',slug='economic-report',end='2026-12-17T20:00:00Z')
-assert not event_end_timing(non_sport,fixed_now)['estimated_end']
-assert event_end_timing(scheduled_event(916,'2026-12-16T12:00:00Z',True),fixed_now)['expected_end']==fixed_now+900
-print('EVENT FINISH ASCENDING DESCENDING AND ESTIMATE LABEL CHECK: passed')
-
 # Exact slug grouping and sibling outcome deduplication.
+original_market={**sample_event['markets'][0],'endDate':'2026-12-17T12:00:00Z','volume24hr':10000}
+playing={**sample_event,'markets':[original_market]}
 main_game={**playing,'id':'950','slug':'atp-alpha-beta-2026-12-16','title':'Alpha vs Beta','gameId':'game-1'}
 more_game={**main_game,'id':'951','slug':main_game['slug']+'-more-markets','title':'Alpha vs Beta - More Markets','markets':[main_game['markets'][0],{**main_game['markets'][0],'id':'11','clobTokenIds':['113','114'],'question':'Total games?'}]}
 another_game={**main_game,'id':'952','slug':'atp-alpha-beta-2026-12-17'}
@@ -492,55 +451,39 @@ with patch('app.get',side_effect=[main_game,RuntimeError('upstream unavailable')
     partial=get_poly_event('950',grouped=True)
     assert partial['partial_related'] and len(partial['contracts'])==1
 with patch('app.get',side_effect=[main_game,more_game]),patch('app.time.time',return_value=fixed_now):
-    assert len(get_poly_event('950',event_end_cfg,grouped=True)['contracts'])==2
+    assert len(get_poly_event('950',end48,grouped=True)['contracts'])==2
 assert 'function discoveryEventKey(event)' in js and 'found.set(key,mergeDiscoveryEvent' in js and "grouped:'true'" in js
 print('MORE MARKETS EXACT EVENT GROUPING, SIBLING LOOKUP AND OUTCOME DEDUPLICATION CHECK: passed')
 
 assert "const verifiedPolySorts=['end','volume','liquidity']" in js
 print('PERSIST THREE SORT OPTIONS CHECK: passed')
 
-# All categories: deadline-based pending outcomes coexist with scheduled and live games.
-from app import CATEGORY_ALIASES,poly_event_end_page,poly_discovery_contracts
-categories=list(CATEGORY_ALIASES)+['weather','world','other']
-pending=[]
-for i,category in enumerate(categories):
-    event={**non_sport,'id':str(970+i),'slug':'prediction-'+category,'title':'Prediction '+category,'category':category,'tags':[{'slug':category}],'startTime':None,'live':False,'endDate':'2026-12-16T19:45:00Z'}
-    event['markets']=[{**non_sport['markets'][0],'endDate':event['endDate']}]
-    assert event_end_timing(event,fixed_now)['event_status']=='Upcoming'
-    assert not event_end_timing(event,fixed_now)['estimated_end']
-    pending.append(event)
-# Started prediction markets can remain pending; started games without live confirmation cannot.
-assert event_end_timing({**pending[1],'startTime':'2026-12-15T10:00:00Z'},fixed_now)['event_status']=='Upcoming'
-assert event_end_timing(unknown,fixed_now) is None
-for change in ({'ended':True},{'closed':True},{'resolved':True},{'archived':True},{'endDate':None},{'endDate':'2026-12-16T18:00:00Z'}):
-    assert event_end_timing({**pending[1],**change},fixed_now) is None
-with patch('app.get',side_effect=[{'events':[playing]},{'events':[soon]},{'events':pending[:4],'next_cursor':'D'},{'events':pending[4:]+[finished,unknown]}]) as upstream,patch('app.time.time',return_value=fixed_now):
-    pages=[];cursor=''
-    for i in range(4):
-        page=discover_poly('',event_end_cfg,cursor);pages.extend(page['items']);cursor=page['next_cursor']
-    assert cursor is None and len(pages)==len(categories)+2
-    assert {e['event_id'] for e in pages}=={'910','911'}|{e['id'] for e in pending}
-    assert upstream.call_args_list[2].args[1]['end_date_min']==now_iso
-    assert upstream.call_args_list[2].args[1]['end_date_max']=='2026-12-18T19:00:00+00:00'
-    assert 'start_time_min' not in upstream.call_args_list[2].args[1]
-    assert upstream.call_args_list[3].args[1]['after_cursor']=='D'
-    ordered=discovery_sort(pages,discovery_config(event_end_cfg,'polymarket'))
-    assert ordered[0]['event_id']==pending[0]['id'] and ordered[-1]['event_id']=='911'
-for category,event in zip(categories,pending):
-    cfg=discovery_config(json.dumps({'api_order':True,'event_end_sort':True,'filters':{'category':category},'sort':'end','direction':'asc'}),'polymarket')
-    assert poly_discovery_contracts(event,cfg,fixed_now)
-print('ALL CATEGORY END LIFECYCLES, DEADLINE PAGINATION AND FILTERS CHECK: passed')
-
 # Source category is visible in discovery and contract metadata without changing filters.
-from app import discovery_category_label
+from app import discovery_category_label,CATEGORY_ALIASES
+categories=list(CATEGORY_ALIASES)+['weather','world','other']
+pending=[{**playing,'category':category,'tags':[{'slug':category}]} for category in categories]
 for category,event in zip(categories,pending):
     label=discovery_category_label(event)
     assert label.casefold()==category
     assert poly_event_summary(event)['category']==label
-    cfg=discovery_config(json.dumps({'api_order':True,'event_end_sort':True,'filters':{},'sort':'end','direction':'asc'}),'polymarket')
+    cfg=discovery_config(json.dumps({'api_order':True,'filters':{},'sort':'end','direction':'asc'}),'polymarket')
     assert poly_discovery_contracts(event,cfg,fixed_now)[0]['discovery_metrics']['category']==label
 assert discovery_category_label({'tags':[{'slug':'politics'},{'label':'Crypto'}]})=='Politics / Crypto'
 assert discovery_category_label({}, {'category':'technology'})=='Technology'
 assert discovery_category_label({})=='Unknown'
 assert "Category: "+"" in js
 print('SOURCE CATEGORY LABEL IN EVENT AND MARKET DISCOVERY CHECK: passed')
+
+# Rollback: original market API endDate sorting ignores event lifecycle and sports durations.
+assert 'event_end_sort' not in js and 'Estimated end:' not in js
+from app import poly_api_discovery_page
+market1={**dated_market(71,'Earlier','2026-12-17T08:00:00Z',10000,.01),'events':[{'id':'971','title':'Example non-live','live':False,'ended':True}]}
+market2={**dated_market(72,'Later','2026-12-17T12:00:00Z',10000,.01),'events':[{'id':'972','title':'Example live','live':True,'startTime':'2026-12-16T18:00:00Z'}]}
+with patch('app.get',return_value={'markets':[market1,market2]} ) as upstream,patch('app.time.time',return_value=fixed_now):
+    page=discover_poly('',end48,'')
+    assert [e['event_id'] for e in page['items']]==['971','972']
+    assert page['scan_unit']=='contracts' and page['items'][0]['discovery_metrics']['end_date']=='2026-12-17T08:00:00+00:00'
+    assert upstream.call_args.args[0].endswith('/markets/keyset') and upstream.call_args.args[1]['order']=='endDate'
+    assert not {'live','start_time_min','start_time_max'} & set(upstream.call_args.args[1])
+    assert all(not {'event_status','estimated_end','expected_end'} & set(e['discovery_metrics']) for e in page['items'])
+print('ORIGINAL API ENDDATE SORT RESTORED CHECK: passed')

@@ -230,3 +230,7 @@ End scans three independent open-event streams: explicit live, future startTime,
 
 ### v0.9.55
 Discovery cards and matching contracts display Category alongside volume, spread and end. Source categories and recognized Polymarket tags use the same aliases as the category filter; multiple recognized categories are shown together, other explicit categories are retained, and unavailable classification is Unknown. Named event results display category even without market metrics. Search and filter behavior is unchanged.
+
+
+### v0.9.56
+Revert experimental lifecycle-based End sorting completely. End again uses original native Gamma /markets/keyset order=endDate and original contract end-date filters, both directions, without start-time/live streams, estimated durations or event status labels. Category display, exact More Markets grouping and the three sort choices remain unchanged. The earlier v0.9.51 and v0.9.54 experimental End behavior is superseded.
