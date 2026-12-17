@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.54')
+app=FastAPI(title='MarketLab',version='0.9.55')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -467,7 +467,7 @@ def poly_event_summary(event):
     title=poly_group_label(event)
     if not title:return None
     group=poly_event_group(event)
-    return {'event_id':eid,'label':title,'closed':bool(event.get('closed')),'end_date':poly_end_date(event),'group_key':'slug:'+group if group else 'id:'+eid}
+    return {'event_id':eid,'label':title,'closed':bool(event.get('closed')),'end_date':poly_end_date(event),'group_key':'slug:'+group if group else 'id:'+eid,'category':discovery_category_label(event)}
 
 def poly_event_contracts(event):
     if not poly_tradeable(event):return []
@@ -641,6 +641,18 @@ def discovery_categories(event,market):
                 elif isinstance(tag,str):values.add(tag.lower().strip())
     return values
 CATEGORY_ALIASES={'sports':{'sports','sport'},'politics':{'politics','political'},'crypto':{'crypto','cryptocurrency','cryptocurrencies'},'economics':{'economics','economy','finance','business'},'technology':{'technology','tech'},'science':{'science'},'entertainment':{'entertainment','pop culture','pop-culture','culture'}}
+def discovery_category_label(event,market=None):
+    # Display source classification, without changing filter semantics.
+    market=market or {}
+    values=discovery_categories(event,market)
+    labels={'sports':'Sports','politics':'Politics','crypto':'Crypto','economics':'Economics','technology':'Technology','science':'Science','entertainment':'Entertainment'}
+    known=[labels[key] for key,aliases in CATEGORY_ALIASES.items() if values & aliases]
+    if known:return ' / '.join(known)
+    for obj in (event,market):
+        value=obj.get('category')
+        if isinstance(value,str) and value.strip():return value.strip()[:100]
+    return 'Unknown'
+
 def metric_matches(metrics,filters,now):
     for k,target in filters.items():
         v=metrics.get(k)
@@ -792,7 +804,7 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
         if timing:common['end']=timing['expected_end']
         # Earliest-end ranking must not prioritize contracts whose scheduled end has passed.
         if config['sort']=='end' and config['direction']=='asc' and (common['end'] is None or common['end']<=now):continue
-        snapshot={'volume24h':volume if volume is not None and volume>=0 else None,'spread_cents':common['spread'],'end_date':poly_end_date(m)}
+        snapshot={'volume24h':volume if volume is not None and volume>=0 else None,'spread_cents':common['spread'],'end_date':poly_end_date(m),'category':discovery_category_label(event,m)}
         if timing:snapshot.update(timing)
         positions=[]
         for pos in contract['positions']:

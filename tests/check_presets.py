@@ -249,7 +249,7 @@ def dated_market(mid,question,end,volume,spread):
 dated={**sample_event,'markets':[dated_market(21,'Overdue','2026-12-15T12:00:00Z',9000,0.01),dated_market(22,'Unknown',None,9500,0.01),dated_market(23,'Later','2026-12-20T12:00:00Z',11000,0.02),dated_market(24,'Nearest','2026-12-17T12:00:00Z',6500,0.03),dated_market(25,'Low volume','2026-12-16T22:00:00Z',4999,0.01),dated_market(26,'Wide spread','2026-12-16T23:00:00Z',9000,0.031)]}
 dated_results=poly_discovery_contracts(dated,discovery_config(end_cfg,'polymarket'),fixed_now)
 assert [c['question'] for c in dated_results]==['Nearest','Later']
-assert dated_results[0]['discovery_metrics']=={'volume24h':6500.0,'spread_cents':3.0,'end_date':'2026-12-17T12:00:00+00:00'}
+assert {k:v for k,v in dated_results[0]['discovery_metrics'].items() if k!='category'}=={'volume24h':6500.0,'spread_cents':3.0,'end_date':'2026-12-17T12:00:00+00:00'}
 with patch('app.get',return_value={'events':[dated],'next_cursor':None}),patch('app.time.time',return_value=fixed_now):
     matched=discover_poly('example',end_cfg,'')['items'][0]
     assert matched['match_count']==4 and matched['matching_contract']=='Nearest'
@@ -530,3 +530,17 @@ for category,event in zip(categories,pending):
     cfg=discovery_config(json.dumps({'api_order':True,'event_end_sort':True,'filters':{'category':category},'sort':'end','direction':'asc'}),'polymarket')
     assert poly_discovery_contracts(event,cfg,fixed_now)
 print('ALL CATEGORY END LIFECYCLES, DEADLINE PAGINATION AND FILTERS CHECK: passed')
+
+# Source category is visible in discovery and contract metadata without changing filters.
+from app import discovery_category_label
+for category,event in zip(categories,pending):
+    label=discovery_category_label(event)
+    assert label.casefold()==category
+    assert poly_event_summary(event)['category']==label
+    cfg=discovery_config(json.dumps({'api_order':True,'event_end_sort':True,'filters':{},'sort':'end','direction':'asc'}),'polymarket')
+    assert poly_discovery_contracts(event,cfg,fixed_now)[0]['discovery_metrics']['category']==label
+assert discovery_category_label({'tags':[{'slug':'politics'},{'label':'Crypto'}]})=='Politics / Crypto'
+assert discovery_category_label({}, {'category':'technology'})=='Technology'
+assert discovery_category_label({})=='Unknown'
+assert "Category: "+"" in js
+print('SOURCE CATEGORY LABEL IN EVENT AND MARKET DISCOVERY CHECK: passed')
