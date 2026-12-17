@@ -404,8 +404,8 @@ assert 'const representative=config.api_order?old:' in js
 assert 'api_order:discoverySource' in js and 'apiSortDirection' in html
 print('UPSTREAM-ONLY MULTI-FIELD SORT AND API ORDER PRESERVATION CHECK: passed')
 
-assert 'allowedPolyOrder' in js and 'extensions.length' in js and 'MARKETLAB_POLY_SORT_COMBOS' in js
-print('VERIFIED API COMBINATION UI CHECK: passed')
+assert 'allowedPolyOrder' in js and 'extensions.length' in js and 'const verifiedPolyCombos=verifiedPolySorts.map(k=>[k])' in js
+print('VERIFIED SINGLE CRITERION UI CHECK: passed')
 
 assert "filters:s==='polymarket'?{end:2}:{}" in js and 'discovery-end48-migrated' in js
 end48=json.dumps({'api_order':True,'filters':{'end':2},'sorts':[{'key':'end','direction':'asc'}]})
@@ -460,3 +460,13 @@ with patch('app.get',return_value=playing),patch('app.time.time',return_value=fi
 assert "const polySortLabels={end:'End',volume:'Volume 24h',liquidity:'Liquidity'}" in js
 assert 'if(config.event_end_sort)config.api_order=false' in js
 print('EVENT END LIVE AND UPCOMING STREAMS, FILTERS, RANKING AND POSITIONS CHECK: passed')
+
+# Verify reverse order and non-sport event dates, with no artificial live priority.
+from app import discovery_sort
+assert [e['event_id'] for e in discovery_sort(first['items']+third['items'],discovery_config(event_end_cfg,'polymarket'))]==['910','911','912']
+reverse_cfg=discovery_config(event_end_cfg.replace('"asc"','"desc"'),'polymarket')
+assert [e['event_id'] for e in discovery_sort(first['items']+third['items'],reverse_cfg)]==['912','911','910']
+non_sport=scheduled_event(915,'2026-12-17T19:00:00Z',slug='economic-report',end='2026-12-17T20:00:00Z')
+assert not event_end_timing(non_sport,fixed_now)['estimated_end']
+assert event_end_timing(scheduled_event(916,'2026-12-16T12:00:00Z',True),fixed_now)['expected_end']==fixed_now+900
+print('EVENT FINISH ASCENDING DESCENDING AND ESTIMATE LABEL CHECK: passed')
