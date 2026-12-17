@@ -427,3 +427,36 @@ with patch('app.get',side_effect=[{'events':[wrong_title,closed_named],'paginati
 assert 'Find an event' in html and "s==='polymarket'?'Find an event':'Find a market'" in js
 assert "if(s==='polymarket')return searchPolyDiscovery(q,gen)" in js and "eventPayload=q?'':payload" in js
 print('EXPLICIT EVENT TITLE SEARCH AND EMPTY GENERAL DISCOVERY CHECK: passed')
+
+# New UI End mode: both event streams, status validation, consistent filter and ranking metric.
+from app import event_end_timing,event_start_timestamp
+now_iso=datetime.fromtimestamp(fixed_now,timezone.utc).isoformat()
+event_end_cfg=json.dumps({'api_order':True,'event_end_sort':True,'filters':{'end':2,'volume':5000},'sorts':[{'key':'end','direction':'asc'}]})
+def scheduled_event(eid,start,live=False,ended=False,slug='atp-example',end='2026-12-23T12:00:00Z'):
+    m={**sample_event['markets'][0],'endDate':end,'volume24hr':10000,'liquidity':9000,'spread':.01}
+    return {'id':str(eid),'title':'Match '+str(eid),'slug':slug,'startTime':start,'live':live,'ended':ended,'endDate':end,'markets':[m]}
+playing=scheduled_event(910,'2026-12-16T18:00:00Z',True)
+soon=scheduled_event(911,'2026-12-16T19:30:00Z')
+later_game=scheduled_event(912,'2026-12-17T19:00:00Z')
+finished=scheduled_event(913,'2026-12-16T18:00:00Z',True,True)
+unknown=scheduled_event(914,'2026-12-16T17:00:00Z')
+assert event_end_timing(playing,fixed_now)['expected_end']==fixed_now+3600
+assert event_end_timing(playing,fixed_now)['estimated_end']
+assert event_end_timing(finished,fixed_now) is None and event_end_timing(unknown,fixed_now) is None
+assert event_start_timestamp({'startDate':'2026-12-18T19:00:00Z'}) is None
+with patch('app.get',side_effect=[{'events':[playing,finished,unknown],'next_cursor':'L'},{'events':[playing]},{'events':[later_game,soon,playing,unknown]}]) as upstream,patch('app.time.time',return_value=fixed_now):
+    first=discover_poly('',event_end_cfg,'')
+    second=discover_poly('',event_end_cfg,first['next_cursor'])
+    third=discover_poly('',event_end_cfg,second['next_cursor'])
+    assert first['scan_unit']=='events' and [e['event_id'] for e in first['items']]==['910']
+    assert [e['event_id'] for e in third['items']]==['911','912'] and third['next_cursor'] is None
+    assert upstream.call_args_list[0].args[1]['live']=='true'
+    assert upstream.call_args_list[1].args[1]['after_cursor']=='L'
+    assert upstream.call_args_list[2].args[1]['start_time_min']==now_iso
+    assert all('end_date_max' not in c.args[1] for c in upstream.call_args_list)
+    assert first['items'][0]['discovery_metrics']['end_date']=='2026-12-16T20:00:00+00:00'
+with patch('app.get',return_value=playing),patch('app.time.time',return_value=fixed_now):
+    assert len(get_poly_event('910',event_end_cfg)['contracts'])==1
+assert "const polySortLabels={end:'End',volume:'Volume 24h',liquidity:'Liquidity'}" in js
+assert 'if(config.event_end_sort)config.api_order=false' in js
+print('EVENT END LIVE AND UPCOMING STREAMS, FILTERS, RANKING AND POSITIONS CHECK: passed')

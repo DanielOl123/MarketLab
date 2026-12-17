@@ -53,3 +53,24 @@ with ThreadPoolExecutor(max_workers=4) as pool:
         if not passed:break
         combos+=passed;write(verified,combos)
     print('API SORT VERIFIED COMBINATIONS: '+json.dumps(combos),flush=True)
+
+# Check the actual Gamma event streams used by End, without making build availability depend on a live match.
+from app import get,event_end_timing
+from datetime import timedelta
+for phase in ('live','upcoming'):
+    try:
+        stamp=datetime.now(timezone.utc)
+        params={'closed':'false','limit':10,'order':'id','ascending':'true'}
+        if phase=='live':params['live']='true'
+        else:
+            params['start_time_min']=stamp.isoformat()
+            params['start_time_max']=(stamp+timedelta(days=2)).isoformat()
+        response=get('https://gamma-api.polymarket.com/events/keyset',params)
+        events=response['events']
+        expected='Live' if phase=='live' else 'Upcoming'
+        matched=[e for e in events if (event_end_timing(e,stamp.timestamp()) or {}).get('event_status')==expected]
+        print(f'EVENT END API PROBE {phase}: {len(events)} returned, {len(matched)} usable, cursor={bool(response.get("next_cursor"))}',flush=True)
+        if matched:
+            e=matched[0];print(f'EVENT END API SAMPLE {phase}: event={e.get("id")} status={expected} estimated={event_end_timing(e,stamp.timestamp())["estimated_end"]}',flush=True)
+    except Exception as exc:
+        print(f'EVENT END API PROBE {phase} UNAVAILABLE: {type(exc).__name__}: {exc}',flush=True)

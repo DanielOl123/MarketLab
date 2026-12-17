@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.50')
+app=FastAPI(title='MarketLab',version='0.9.51')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -572,7 +572,9 @@ def discovery_config(raw,source):
             if not isinstance(key,str) or key not in available or key in seen or direction not in ('asc','desc'):raise ValueError()
             seen.add(key);rules.append({'key':key,'direction':direction})
         if api_order and any(r['direction']!=rules[0]['direction'] for r in rules):raise ValueError()
-        return {'filters':result,'sort':rules[0]['key'],'direction':rules[0]['direction'],'sorts':rules,'api_order':api_order}
+        event_end_sort=source=='polymarket' and data.get('event_end_sort') is True
+        if event_end_sort and (not api_order or len(rules)!=1 or rules[0]['key']!='end'):raise ValueError()
+        return {'filters':result,'sort':rules[0]['key'],'direction':rules[0]['direction'],'sorts':rules,'api_order':api_order,'event_end_sort':event_end_sort}
     except (ValueError,TypeError,KeyError):raise HTTPException(400,'Invalid filter or sort settings')
 def discovery_categories(event,market):
     values=set()
@@ -639,8 +641,74 @@ def poly_discovery_prefilter(m,config,now,end):
     if 'end' in filters and not now<=end<=now+filters['end']*86400:return False
     return True
 
+# End discovery uses event-level timing, never a contract's settlement buffer as a game clock.
+# Sport durations are coarse wall-clock estimates, not official finish times or predictions.
+EVENT_SPORT_DURATIONS=[
+    (('tennis','atp','wta','challenger','itf'),120),
+    (('soccer','football-soccer','epl','uefa','ucl','laliga','la-liga','bundesliga','serie-a','ligue-1','mls','fifa','uel'),125),
+    (('american-football','nfl','ncaaf','cfb'),195),
+    (('basketball','nba','wnba','ncaab','cbb','euroleague'),135),
+    (('ice-hockey','hockey','nhl','ahl'),150),
+    (('baseball','mlb','npb','kbo'),180),
+    (('volleyball',),110),
+    (('rugby','rugby-union','rugby-league'),120),
+    (('table-tennis','ping-pong'),45),
+    (('badminton',),65),
+]
+def event_start_timestamp(event):
+    # startDate is often the market opening date; do not infer a game's start from it.
+    start=discovery_time(event.get('startTime'))
+    if start is not None:return start
+    starts={discovery_time(m.get('gameStartTime')) for m in event.get('markets') or [] if isinstance(m,dict)}
+    starts.discard(None)
+    return next(iter(starts)) if len(starts)==1 else None
+def event_sport_duration(event):
+    import re
+    # Prefer sport/series/category metadata; slug prefixes cover common sports event slugs.
+    sport=event.get('sport')
+    values=[event.get('category'),event.get('subcategory'),event.get('seriesSlug'),str(event.get('slug') or '').split('-')[0]]
+    if isinstance(sport,dict):values.extend(v for v in sport.values() if isinstance(v,str))
+    elif isinstance(sport,str):values.append(sport)
+    for tag in event.get('tags') or []:
+        if isinstance(tag,dict):values.extend([tag.get('slug'),tag.get('label')])
+        elif isinstance(tag,str):values.append(tag)
+    for series in event.get('series') or []:
+        if isinstance(series,dict):values.extend([series.get('slug'),series.get('title')])
+    normalized=['-'+re.sub(r'[^a-z0-9]+','-',str(v or '').lower()).strip('-')+'-' for v in values]
+    # Table tennis is distinct from tennis.
+    if any('-table-tennis-' in v or '-ping-pong-' in v for v in normalized):return 45
+    for aliases,minutes in EVENT_SPORT_DURATIONS:
+        if any('-'+alias+'-' in v for v in normalized for alias in aliases):return minutes
+    return None
+def event_end_timing(event,now):
+    if not poly_tradeable(event):return None
+    finished=discovery_time(event.get('finishedTimestamp'))
+    game_status=str(event.get('gameStatus') or '').lower().strip()
+    if event.get('ended') is True or (finished is not None and finished<=now) or game_status in ('finished','ended','final','completed','cancelled','canceled','abandoned','ft'):return None
+    start=event_start_timestamp(event)
+    if event.get('live') is True:
+        status='Live'
+    elif start is not None and start>now:
+        status='Upcoming'
+    else:return None
+    minutes=event_sport_duration(event)
+    if minutes is not None:
+        # Without a verified live clock, use the known start and typical wall duration.
+        # Overrunning live games retain a small rolling estimate, never a past finish.
+        end=(start if start is not None else now)+minutes*60
+        if status=='Live':end=max(end,now+15*60)
+        estimated=True
+    else:
+        end=discovery_time(event.get('endDate'))
+        if end is None or end<=now or (status=='Upcoming' and end<start):return None
+        estimated=False
+    return {'event_status':status,'expected_end':end,'estimated_end':estimated,
+            'end_date':datetime.fromtimestamp(end,timezone.utc).isoformat()}
+
 def poly_discovery_contracts(event,config,now=None,event_ranking=False):
     if now is None:now=time.time()
+    timing=event_end_timing(event,now) if config.get('event_end_sort') else None
+    if config.get('event_end_sort') and timing is None:return []
     contracts=poly_event_contracts(event)
     raw={str(m.get('id') or m.get('conditionId') or (m.get('clobTokenIds') or [''])[0]):m for m in event.get('markets') or [] if isinstance(m,dict)}
     # Match the normalized market by ID, condition or token when IDs are absent.
@@ -664,9 +732,11 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
         volume=poly_discovery_volume(m)
         liquidity=discovery_number(m.get('liquidityNum',m.get('liquidity')))
         common={'category':discovery_categories(event,m),'volume':volume,'liquidity':liquidity,'end':discovery_time(poly_end_date(m)),'spread':spread,'change':abs(change)*100 if change is not None else None,'newest':discovery_time(m.get('createdAt'))}
+        if timing:common['end']=timing['expected_end']
         # Earliest-end ranking must not prioritize contracts whose scheduled end has passed.
         if config['sort']=='end' and config['direction']=='asc' and (common['end'] is None or common['end']<=now):continue
         snapshot={'volume24h':volume if volume is not None and volume>=0 else None,'spread_cents':common['spread'],'end_date':poly_end_date(m)}
+        if timing:snapshot.update(timing)
         positions=[]
         for pos in contract['positions']:
             metrics={**common,'price':pos['price']*100 if pos['price'] is not None else None}
@@ -679,7 +749,7 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
     return result if config.get('api_order') else discovery_sort(result,config)
 
 def discovery_market_mode(q,config):
-    return not q.strip() and (config.get('api_order',False) or 'end' in config['filters'] or (config['sort']=='end' and config['direction']=='asc'))
+    return not config.get('event_end_sort') and not q.strip() and (config.get('api_order',False) or 'end' in config['filters'] or (config['sort']=='end' and config['direction']=='asc'))
 def market_discovery_cursor(cursor,now):
     import json
     if not cursor:return '',now,None
@@ -828,7 +898,45 @@ def poly_named_discovery_page(q,cursor):
     next_cursor=str(page+1) if pagination.get('hasMore') and events else None
     return result,next_cursor,len(events)
 
+def poly_event_end_page(config,cursor,now):
+    import json
+    # Two independent event streams. No endDate restriction on the upstream query:
+    # a currently playing match may have a settlement deadline days in the future.
+    since=now;phase='live';after=''
+    if cursor:
+        state=json.loads(cursor);since=discovery_number(state['since']);phase=state['phase'];after=state['after']
+        if since is None or since>now+60 or since<now-86400 or phase not in ('live','upcoming') or not isinstance(after,str):raise ValueError('Invalid event cursor')
+    params={'closed':'false','limit':100,'order':'id','ascending':'true'}
+    iso=lambda ts:datetime.fromtimestamp(ts,timezone.utc).isoformat()
+    if phase=='live':params['live']='true'
+    else:
+        params['start_time_min']=iso(since)
+        if 'end' in config['filters']:params['start_time_max']=iso(since+config['filters']['end']*86400)
+    if after:params['after_cursor']=after
+    data=get('https://gamma-api.polymarket.com/events/keyset',params)
+    events=data['events'];next_after=data.get('next_cursor') or None
+    if not isinstance(events,list):raise ValueError('Invalid event response')
+    if next_after and (not isinstance(next_after,str) or next_after==after):raise ValueError('Repeated market cursor')
+    result={}
+    for event in events:
+        if not isinstance(event,dict):raise ValueError('Invalid event')
+        summary=poly_event_summary(event)
+        timing=event_end_timing(event,since)
+        if not summary or not timing:continue
+        if timing['event_status']!=('Live' if phase=='live' else 'Upcoming'):continue
+        contracts=poly_discovery_contracts(event,config,since,event_ranking=True)
+        if not contracts:continue
+        representative=contracts[0]
+        ids=list(dict.fromkeys(v['id'] for c in contracts for v in c['positions']))
+        item={**summary,**timing,'match_count':len(ids),'matched_position_ids':ids,
+              'sort_value':timing['expected_end'],'sort_values':[timing['expected_end']],
+              'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']}
+        result[summary['event_id']]=item
+    state={'since':since,'phase':phase,'after':next_after} if next_after else {'since':since,'phase':'upcoming','after':''} if phase=='live' else None
+    return discovery_sort(list(result.values()),config),json.dumps(state,separators=(',',':')) if state else None,len(events)
+
 def poly_discovery_page(q,config,cursor,now):
+    if config.get('event_end_sort') and not q.strip():return poly_event_end_page(config,cursor,now)
     if config.get('api_order'):
         if q.strip():return poly_named_discovery_page(q,cursor)
         return poly_api_discovery_page(q,config,cursor,now)
