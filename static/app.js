@@ -154,11 +154,13 @@ const discoveryDefs={
 };
 const polySortLabels={end:'End',volume:'Volume 24h',total:'Volume total',liquidity:'Liquidity',start:'Start date',newest:'Created',slug:'Slug'};
 const verifiedPolySorts=globalThis.MARKETLAB_POLY_SORT_FIELDS||['end'];
+const verifiedPolyCombos=globalThis.MARKETLAB_POLY_SORT_COMBOS||verifiedPolySorts.map(k=>[k]);
+function allowedPolyOrder(keys){return verifiedPolyCombos.some(c=>c.length===keys.length&&c.every((k,i)=>k===keys[i]))}
 const discoverySorts={polymarket:Object.fromEntries(Object.entries(polySortLabels).filter(([k])=>verifiedPolySorts.includes(k))),kraken:{volume:'Volume 24h',price:'Price',spread:'Spread',name:'Name'},ibkr:{name:'Name'}};
 let discoverySource='kraken',discoveryState={filters:{},sort:'volume',direction:'desc'},discoveryRunning=false,discoveryController=null;
 function defaultDiscovery(s){const sort=s==='polymarket'?(Object.hasOwn(discoverySorts[s],'end')?'end':Object.keys(discoverySorts[s])[0]||'end'):s==='ibkr'?'name':'volume';const direction=s==='polymarket'?'asc':'desc';return {filters:s==='polymarket'?{end:3}:{},sort,direction,sorts:[{key:sort,direction}]}}
 function syncDiscoverySort(){const first=discoveryState.sorts[0];discoveryState.sort=first.key;discoveryState.direction=first.direction;if(discoverySource==='polymarket')for(const rule of discoveryState.sorts)rule.direction=first.direction}
-function normalizeDiscoverySorts(saved,s){const available=discoverySorts[s],seen=new Set(),rules=[];const input=Array.isArray(saved?.sorts)?saved.sorts:[{key:saved?.sort,direction:saved?.direction}];for(const rule of input){if(!rule||!Object.hasOwn(available,rule.key)||seen.has(rule.key)||!['asc','desc'].includes(rule.direction))continue;rules.push({key:rule.key,direction:rule.direction});seen.add(rule.key)}return rules.length?rules:defaultDiscovery(s).sorts}
+function normalizeDiscoverySorts(saved,s){const available=discoverySorts[s],seen=new Set(),rules=[];const input=Array.isArray(saved?.sorts)?saved.sorts:[{key:saved?.sort,direction:saved?.direction}];for(const rule of input){if(!rule||!Object.hasOwn(available,rule.key)||seen.has(rule.key)||!['asc','desc'].includes(rule.direction))continue;rules.push({key:rule.key,direction:rule.direction});seen.add(rule.key)}if(s==='polymarket'){while(rules.length&&!allowedPolyOrder(rules.map(r=>r.key)))rules.pop()}return rules.length?rules:defaultDiscovery(s).sorts}
 function loadDiscoverySettings(s){discoverySource=s;const current=rawRead('discovery-v2-'+s,null),saved=current||rawRead('discovery-v1-'+s,null),d=defaultDiscovery(s);if(saved&&typeof saved==='object'){if(current)d.filters={};for(const k of Object.keys(discoveryDefs[s]))if(Object.hasOwn(saved.filters||{},k))d.filters[k]=saved.filters[k];d.sorts=normalizeDiscoverySorts(saved,s)}discoveryState=d;syncDiscoverySort();rawStore('discovery-v2-'+s,d);stopDiscoveryUI();$('filtersPanel').hidden=true;$('sortPanel').hidden=true;$('filtersToggle').setAttribute('aria-expanded','false');$('sortToggle').setAttribute('aria-expanded','false');renderDiscoverySettings()}
 function discoveryConfigured(){const d=defaultDiscovery(discoverySource);return Object.keys(discoveryState.filters).length>0||discoveryState.sort!==d.sort||discoveryState.direction!==d.direction||discoveryState.sorts.length>1}
 function saveDiscoverySettings(){syncDiscoverySort();rawStore('discovery-v2-'+discoverySource,discoveryState);clearTimeout(searchTimer);++searchId;stopDiscoveryUI();$('results').hidden=true;closePolyPositions();status('');updateDiscoveryButtons()}
@@ -181,21 +183,22 @@ for(const [button,panel] of [['filtersToggle','filtersPanel'],['sortToggle','sor
 function renderSortSettings(){
  const root=$('sortRows'),rules=discoveryState.sorts,available=discoverySorts[discoverySource],apiOnly=discoverySource==='polymarket';root.replaceChildren();$('apiSortDirection').hidden=!apiOnly;$('apiDirection').value=discoveryState.direction;
  const changed=()=>{saveDiscoverySettings();renderSortSettings()};
+ const keys=rules.map(r=>r.key),allows=ks=>!apiOnly||allowedPolyOrder(ks),extensions=Object.keys(available).filter(k=>!keys.includes(k)&&allows([...keys,k]));
  for(const [i,rule] of rules.entries()){
   const row=document.createElement('div');row.className='sort-row'+(apiOnly?' api-sort-row':'');
   const criterion=document.createElement('label');criterion.textContent=i===0?'1. Sort by':(i+1)+'. Then by';
-  const key=document.createElement('select');for(const [k,label] of Object.entries(available))if(k===rule.key||!rules.some(r=>r.key===k))key.add(new Option(label,k));key.value=rule.key;key.onchange=()=>{rule.key=key.value;changed()};criterion.append(key);
+  const key=document.createElement('select');for(const [k,label] of Object.entries(available))if(k===rule.key||(!keys.includes(k)&&allows(keys.map((v,n)=>n===i?k:v))))key.add(new Option(label,k));key.value=rule.key;key.onchange=()=>{rule.key=key.value;changed()};criterion.append(key);
   const direction=document.createElement('label');direction.textContent='Direction';const dir=document.createElement('select');dir.add(new Option('Ascending ↑','asc'));dir.add(new Option('Descending ↓','desc'));dir.value=rule.direction;dir.onchange=()=>{rule.direction=dir.value;changed()};direction.append(dir);
   const actions=document.createElement('div');actions.className='sort-row-actions';
   const button=(label,tip,disabled,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.title=tip;b.setAttribute('aria-label',tip);b.disabled=disabled;b.onclick=fn;actions.append(b)};
-  const move=d=>{[rules[i],rules[i+d]]=[rules[i+d],rules[i]];changed()};
-  button('↑','Higher priority',i===0,()=>move(-1));button('↓','Lower priority',i===rules.length-1,()=>move(1));button('×','Remove criterion',rules.length===1,()=>{rules.splice(i,1);changed()});
+  const moveKeys=d=>{const next=[...keys];[next[i],next[i+d]]=[next[i+d],next[i]];return next};const move=d=>{if(!allows(moveKeys(d)))return;[rules[i],rules[i+d]]=[rules[i+d],rules[i]];changed()};
+  if(!apiOnly||rules.length>1){button('↑','Higher priority',i===0||!allows(moveKeys(-1)),()=>move(-1));button('↓','Lower priority',i===rules.length-1||!allows(moveKeys(1)),()=>move(1));button('×','Remove criterion',rules.length===1||!allows(keys.filter((_,n)=>n!==i)),()=>{rules.splice(i,1);changed()})}
   row.append(criterion);if(!apiOnly)row.append(direction);row.append(actions);root.append(row)
  }
- $('addSort').disabled=rules.length>=Object.keys(available).length;
+ $('addSort').disabled=!extensions.length;$('addSort').hidden=apiOnly&&!extensions.length;
 }
 $('apiDirection').onchange=()=>{for(const r of discoveryState.sorts)r.direction=$('apiDirection').value;saveDiscoverySettings();renderSortSettings()};
-$('addSort').onclick=()=>{const rules=discoveryState.sorts;const key=Object.keys(discoverySorts[discoverySource]).find(k=>!rules.some(r=>r.key===k));if(!key)return;rules.push({key,direction:discoverySource==='polymarket'?discoveryState.direction:key==='end'||key==='spread'||key==='name'?'asc':'desc'});saveDiscoverySettings();renderSortSettings()};
+$('addSort').onclick=()=>{const rules=discoveryState.sorts;const key=Object.keys(discoverySorts[discoverySource]).find(k=>!rules.some(r=>r.key===k)&&(discoverySource!=='polymarket'||allowedPolyOrder([...rules.map(r=>r.key),k])));if(!key)return;rules.push({key,direction:discoverySource==='polymarket'?discoveryState.direction:key==='end'||key==='spread'||key==='name'?'asc':'desc'});saveDiscoverySettings();renderSortSettings()};
 $('resetFilters').onclick=()=>{discoveryState.filters={};saveDiscoverySettings();renderDiscoverySettings()};
 $('resetSort').onclick=()=>{discoveryState.sorts=defaultDiscovery(discoverySource).sorts;saveDiscoverySettings();renderSortSettings()};
 $('discoverSearch').onclick=()=>{if(discoveryRunning){cancelDiscovery();return}clearTimeout(searchTimer);$('query').blur();$('filtersPanel').hidden=true;$('sortPanel').hidden=true;$('filtersToggle').setAttribute('aria-expanded','false');$('sortToggle').setAttribute('aria-expanded','false');searchMarkets(true)};

@@ -403,3 +403,6 @@ assert 'ordered=config.api_order?items:sortDiscovery(items,config)' in js
 assert 'const representative=config.api_order?old:' in js
 assert 'api_order:discoverySource' in js and 'apiSortDirection' in html
 print('UPSTREAM-ONLY MULTI-FIELD SORT AND API ORDER PRESERVATION CHECK: passed')
+
+assert 'allowedPolyOrder' in js and 'extensions.length' in js and 'MARKETLAB_POLY_SORT_COMBOS' in js
+print('VERIFIED API COMBINATION UI CHECK: passed')
