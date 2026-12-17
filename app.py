@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.56')
+app=FastAPI(title='MarketLab',version='0.9.57')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -651,6 +651,71 @@ def discovery_category_label(event,market=None):
         if isinstance(value,str) and value.strip():return value.strip()[:100]
     return 'Unknown'
 
+# Display-only taxonomy. Do not alter the original discovery filter aliases.
+DISPLAY_CATEGORY_ALIASES={
+    **CATEGORY_ALIASES,
+    'weather':{'weather','temperature','precipitation','climate','weather forecasts'},
+    'world':{'world','geopolitics','international'},
+    'finance':{'stocks','stock market','equities','commodities'},
+    'esports':{'esports','e-sports'},
+    'health':{'health','healthcare','medicine'},
+}
+def poly_source_category(tags):
+    if not isinstance(tags,list):return 'Unknown'
+    values=discovery_categories({'tags':tags},{})
+    labels={'sports':'Sports','politics':'Politics','crypto':'Crypto','economics':'Economics','technology':'Technology','science':'Science','entertainment':'Entertainment','weather':'Weather','world':'World','finance':'Finance','esports':'Esports','health':'Health'}
+    known=[labels[key] for key,aliases in DISPLAY_CATEGORY_ALIASES.items() if values & aliases]
+    if known:return ' / '.join(known)
+    # Preserve actual topic tags outside our category menu; exclude UI-only tags.
+    ignored={'all','all markets','all-markets','hide from new','hide-from-new','recurring','featured','trending','new','daily','weekly','monthly','yearly'}
+    topics=[]
+    for tag in tags:
+        if isinstance(tag,dict):
+            if tag.get('forceHide') is True:continue
+            label=tag.get('label') or tag.get('slug')
+        else:label=tag
+        if not isinstance(label,str):continue
+        label=label.strip()[:80]
+        if label and label.casefold() not in ignored and not label.isdigit() and label not in topics:topics.append(label)
+    return ' / '.join(topics[:3]) if topics else 'Unknown'
+
+@lru_cache(maxsize=8192)
+def poly_category_lookup(event_id,bucket):
+    # Official lightweight tag endpoint, cached for ten minutes. Errors are not cached.
+    standalone=event_id.startswith('m-')
+    identifier=event_id[2:] if standalone else event_id
+    if not identifier.isdigit() or len(identifier)>30:return 'Unknown'
+    root='markets' if standalone else 'events'
+    tags=get('https://gamma-api.polymarket.com/'+root+'/'+identifier+'/tags')
+    if not isinstance(tags,list):raise ValueError('Invalid Polymarket tags response')
+    label=poly_source_category(tags)
+    if label!='Unknown':return label
+    obj=get('https://gamma-api.polymarket.com/'+root+'/'+identifier)
+    if isinstance(obj,dict):
+        label=discovery_category_label(obj)
+        if label!='Unknown':return label
+        label=poly_source_category(obj.get('tags'))
+        if label!='Unknown':return label
+    return 'Unknown'
+
+def enrich_poly_categories(items):
+    from concurrent.futures import ThreadPoolExecutor
+    bucket=int(time.time()//600)
+    def enrich(item):
+        metrics=item.get('discovery_metrics')
+        existing=(metrics or {}).get('category') or item.get('category') or 'Unknown'
+        label=existing
+        if label=='Unknown':
+            try:label=poly_category_lookup(str(item.get('event_id') or ''),bucket)
+            except Exception:label='Unknown'
+        result={**item,'category':label}
+        if isinstance(metrics,dict):result['discovery_metrics']={**metrics,'category':label}
+        return result
+    if not items:return items
+    # Executor.map preserves original API ordering. Only displayed matches are enriched.
+    with ThreadPoolExecutor(max_workers=min(8,len(items))) as pool:
+        return list(pool.map(enrich,items))
+
 def metric_matches(metrics,filters,now):
     for k,target in filters.items():
         v=metrics.get(k)
@@ -919,7 +984,7 @@ def poly_discovery_page(q,config,cursor,now):
     return result,next_cursor,len(events)
 
 @app.get('/api/polymarket/discover')
-def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1):
+def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1,include_categories:bool=False):
     config=discovery_config(filters,'polymarket')
     if len(q)>100 or len(cursor)>8000 or batch!=1:raise HTTPException(400,'Only one discovery page per request is supported')
     now=time.time();market_mode=discovery_market_mode(q,config)
@@ -931,6 +996,7 @@ def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1):
         detail='Polymarket discovery page unavailable'
         if isinstance(exc,ValueError) and str(exc) in ('Polymarket returned non-ascending end dates','Polymarket rejected end-date ordering','Polymarket rejected requested API ordering','Polymarket returned inconsistent API ordering','Repeated market cursor','Repeated search page'):detail=str(exc)
         raise HTTPException(502,detail)
+    if include_categories:items=enrich_poly_categories(items)
     return {'items':items if config.get('api_order') else discovery_sort(items,config),'next_cursor':next_cursor,'scanned':count,'pages':1,'page_error':None,'scan_unit':'contracts' if market_mode else 'events'}
 
 @app.get('/api/kraken/discover')

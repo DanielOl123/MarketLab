@@ -54,3 +54,24 @@ with ThreadPoolExecutor(max_workers=4) as pool:
         combos+=passed;write(verified,combos)
     print('API SORT VERIFIED COMBINATIONS: '+json.dumps(combos),flush=True)
 
+
+# Verify actual discovery cards with the same native API used by the browser.
+from app import discover_poly,poly_category_lookup
+try:
+    cfg=json.dumps({'api_order':True,'filters':{'end':2,'volume':10000},'sort':'end','direction':'asc'})
+    cursor=''
+    known=unknown=0
+    categories=set()
+    for _ in range(5):
+        page=discover_poly('',cfg,cursor,include_categories=True)
+        for item in page['items']:
+            label=item.get('category','Unknown')
+            if label=='Unknown':unknown+=1
+            else:
+                known+=1;categories.add(label)
+                if known<=8:print(f'CATEGORY TAG REAL CARD id={item["event_id"]} category={label}',flush=True)
+        cursor=page['next_cursor']
+        if not cursor or known>=12:break
+    print(f'CATEGORY TAG REAL DISCOVERY known={known} unknown={unknown} categories={sorted(categories)}',flush=True)
+except Exception as exc:
+    print(f'CATEGORY TAG REAL DISCOVERY UNAVAILABLE: {type(exc).__name__}: {exc}',flush=True)

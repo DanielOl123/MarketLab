@@ -234,3 +234,7 @@ Discovery cards and matching contracts display Category alongside volume, spread
 
 ### v0.9.56
 Revert experimental lifecycle-based End sorting completely. End again uses original native Gamma /markets/keyset order=endDate and original contract end-date filters, both directions, without start-time/live streams, estimated durations or event status labels. Category display, exact More Markets grouping and the three sort choices remain unchanged. The earlier v0.9.51 and v0.9.54 experimental End behavior is superseded.
+
+
+### v0.9.57
+Native market discovery often omits full event tags. Display-only category enrichment fetches official event/market tags for unknown result cards, with bounded parallel requests and a ten-minute cache. Recognizes Weather and other categories outside the filter menu, and falls back to actual topic tags rather than inventing a classification. Native End ordering, result membership, filter thresholds and saved settings are unchanged. Unknown remains only when source classification is unavailable.

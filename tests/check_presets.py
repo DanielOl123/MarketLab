@@ -487,3 +487,18 @@ with patch('app.get',return_value={'markets':[market1,market2]} ) as upstream,pa
     assert not {'live','start_time_min','start_time_max'} & set(upstream.call_args.args[1])
     assert all(not {'event_status','estimated_end','expected_end'} & set(e['discovery_metrics']) for e in page['items'])
 print('ORIGINAL API ENDDATE SORT RESTORED CHECK: passed')
+
+# Category enrichment does not influence market selection, native ordering, or filter thresholds.
+from app import poly_source_category,poly_category_lookup,enrich_poly_categories
+assert poly_source_category([{'label':'Weather','slug':'weather'},{'label':'Daily','slug':'daily'}])=='Weather'
+assert poly_source_category([{'label':'Olympics','slug':'olympics'}])=='Olympics'
+assert poly_source_category([{'label':'Hide From New','slug':'hide-from-new'}])=='Unknown'
+poly_category_lookup.cache_clear()
+with patch('app.get',side_effect=lambda url,params=None: {'markets':[market1,market2]} if url.endswith('/markets/keyset') else [{'label':'Politics','slug':'politics'}] if url.endswith('/971/tags') else [{'label':'Sports','slug':'sports'}]),patch('app.time.time',return_value=fixed_now):
+    enriched=discover_poly('',end48,'',include_categories=True)
+    assert [e['event_id'] for e in enriched['items']]==['971','972']
+    assert [e['discovery_metrics']['category'] for e in enriched['items']]==['Politics','Sports']
+    assert [e['sort_value'] for e in enriched['items']]==[e['sort_value'] for e in page['items']]
+poly_category_lookup.cache_clear()
+assert "include_categories:'true'" in js
+print('SOURCE TAG ENRICHMENT AND UNCHANGED NATIVE END ORDER CHECK: passed')
