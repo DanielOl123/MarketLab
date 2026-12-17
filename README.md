@@ -214,3 +214,7 @@ Polymarket Search (or Enter) uses two explicit modes: blank Find an event scans 
 
 ### v0.9.51
 Polymarket Sort offers End, Volume 24h and Liquidity (Volume/Liquidity remain verified native Gamma ordering). End explicitly scans open event pages using live=true and then start_time_min; local validation excludes ended/unknown events, groups by event ID and ranks across both streams by expected finish in either direction. Event start uses startTime or a consistent gameStartTime, never market opening startDate. Recognized sports use coarse typical wall-clock duration with a rolling 15-minute floor for overrunning live matches, marked Estimated end; other events use their own future endDate. Events without usable status or end are excluded. Existing filter settings persist; in End mode the End horizon applies to the same event finish used for ranking, other filters still match underlying tradeable positions. Results are provisional until both streams are exhausted. Explicit name search and other providers unchanged.
+
+
+### v0.9.52
+MarketLab groups main and More Markets events with the same exact Polymarket slug stem into one discovery card across pages and sort modes. Match counts deduplicate outcome tokens; opening a card also looks up its exact sibling slug and combines available positions while retaining existing filters, individual market links and condition IDs. Missing siblings (404) are normal; failed lookups are shown as partial. No fuzzy title merge, and distinct dated matches remain distinct.

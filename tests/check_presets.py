@@ -301,7 +301,7 @@ with patch('app.get',return_value={'markets':[dated_market(35,'Standalone','2026
     assert discover_poly('',end_cfg,'')['items'][0]['event_id']=='m-35'
 with patch('app.get',return_value=dated_market(35,'Standalone','2026-12-17T12:00:00Z',6000,.02)),patch('app.time.time',return_value=fixed_now):
     assert len(get_poly_event('m-35',end_cfg)['contracts'])==1
-assert 'mergeDiscoveryEvent(found.get(item.event_id),item,config)' in js
+assert 'mergeDiscoveryEvent(found.get(key),item,config)' in js
 print('UPSTREAM MARKET END ORDER AND GROUPED CURSOR CHECK: passed')
 
 # Speed optimizations preserve exact matches and skip decoding rejected markets.
@@ -470,3 +470,28 @@ non_sport=scheduled_event(915,'2026-12-17T19:00:00Z',slug='economic-report',end=
 assert not event_end_timing(non_sport,fixed_now)['estimated_end']
 assert event_end_timing(scheduled_event(916,'2026-12-16T12:00:00Z',True),fixed_now)['expected_end']==fixed_now+900
 print('EVENT FINISH ASCENDING DESCENDING AND ESTIMATE LABEL CHECK: passed')
+
+# Exact slug grouping and sibling outcome deduplication.
+main_game={**playing,'id':'950','slug':'atp-alpha-beta-2026-12-16','title':'Alpha vs Beta','gameId':'game-1'}
+more_game={**main_game,'id':'951','slug':main_game['slug']+'-more-markets','title':'Alpha vs Beta - More Markets','markets':[main_game['markets'][0],{**main_game['markets'][0],'id':'11','clobTokenIds':['113','114'],'question':'Total games?'}]}
+another_game={**main_game,'id':'952','slug':'atp-alpha-beta-2026-12-17'}
+assert poly_event_summary(main_game)['group_key']==poly_event_summary(more_game)['group_key']
+assert poly_event_summary(more_game)['label']=='Alpha vs Beta'
+assert poly_event_summary(another_game)['group_key']!=poly_event_summary(main_game)['group_key']
+for start,other in [(main_game,more_game),(more_game,main_game)]:
+    with patch('app.get',side_effect=[start,other]) as upstream:
+        grouped=get_poly_event(start['id'],grouped=True)
+        assert not grouped['partial_related']
+        assert grouped['label']=='Alpha vs Beta'
+        assert [p['id'] for c in grouped['contracts'] for p in c['positions']]==['111','112','113','114']
+        assert upstream.call_args_list[1].args[0].endswith('/events/slug/'+other['slug'])
+        assert grouped['contracts'][1]['positions'][0]['market_url'].endswith(more_game['slug'])
+with patch('app.get',side_effect=[main_game,{**more_game,'gameId':'unrelated'}]):
+    assert get_poly_event('950',grouped=True)['partial_related']
+with patch('app.get',side_effect=[main_game,RuntimeError('upstream unavailable')]):
+    partial=get_poly_event('950',grouped=True)
+    assert partial['partial_related'] and len(partial['contracts'])==1
+with patch('app.get',side_effect=[main_game,more_game]),patch('app.time.time',return_value=fixed_now):
+    assert len(get_poly_event('950',event_end_cfg,grouped=True)['contracts'])==2
+assert 'function discoveryEventKey(event)' in js and 'found.set(key,mergeDiscoveryEvent' in js and "grouped:'true'" in js
+print('MORE MARKETS EXACT EVENT GROUPING, SIBLING LOOKUP AND OUTCOME DEDUPLICATION CHECK: passed')
