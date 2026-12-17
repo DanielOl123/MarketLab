@@ -336,7 +336,7 @@ end12=json.dumps({'filters':{'end':.5},'sort':'end','direction':'asc'})
 with patch('app.get',return_value={'markets':[]}) as upstream,patch('app.time.time',return_value=fixed_now):
     discover_poly('',end12,'')
     assert upstream.call_args.args[1]['end_date_max']=='2026-12-17T07:00:00+00:00'
-assert "end:['End','number','Within (hours)',3]" in js and "end:'End'" in js and 'Number(v)/24' in js
+assert "end:['End','number','Within (hours)',2]" in js and "end:'End'" in js and 'Number(v)/24' in js
 assert 'discover-parallel' not in js and 'discover-parallel' not in Path('app.py').read_text()
 assert 'batch:first' not in js and 'Math.max(0,650-' in js
 print('SINGLE STREAM, CUSTOM END HOURS AND FIXED CUTOFF CHECK: passed')
@@ -406,3 +406,10 @@ print('UPSTREAM-ONLY MULTI-FIELD SORT AND API ORDER PRESERVATION CHECK: passed')
 
 assert 'allowedPolyOrder' in js and 'extensions.length' in js and 'MARKETLAB_POLY_SORT_COMBOS' in js
 print('VERIFIED API COMBINATION UI CHECK: passed')
+
+assert "filters:s==='polymarket'?{end:2}:{}" in js and 'discovery-end48-migrated' in js
+end48=json.dumps({'api_order':True,'filters':{'end':2},'sorts':[{'key':'end','direction':'asc'}]})
+with patch('app.get',return_value={'markets':[]}) as upstream,patch('app.time.time',return_value=fixed_now):
+    discover_poly('',end48,'')
+    assert upstream.call_args.args[1]['end_date_max']=='2026-12-18T19:00:00+00:00'
+print('48-HOUR DEFAULT AND API CUTOFF CHECK: passed')
