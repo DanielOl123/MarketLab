@@ -372,3 +372,34 @@ krules=discovery_config(json.dumps({'sorts':[{'key':'spread','direction':'asc'},
 assert len(krules['sorts'])==2
 assert 'id="sortRows"' in html and 'id="addSort"' in html and 'function compareDiscovery(' in js and 'Then by' in js
 print('MULTI-CRITERIA SORT, PRIORITY AND GROUP MERGE CHECK: passed')
+
+# API-only sort: all requested fields go upstream with one shared direction, no local reorder.
+from app import poly_api_sort_vector,poly_api_order_compare,POLY_API_SORT
+api_cfg=json.dumps({'api_order':True,'filters':{'end':3},'sorts':[{'key':'end','direction':'asc'},{'key':'volume','direction':'asc'}]})
+# Same date: low volume first as API orders it. Next page must continue that ordering.
+same_low=with_parent(dated_market(81,'Low first','2026-12-17T12:00:00Z',1000,.02),181)
+same_high=with_parent(dated_market(82,'High second','2026-12-17T12:00:00Z',9000,.02),182)
+with patch('app.get',side_effect=[{'markets':[same_low],'next_cursor':'A'},{'markets':[same_high,other],'next_cursor':None}]) as upstream,patch('app.time.time',return_value=fixed_now):
+    first=discover_poly('',api_cfg,'')
+    second=discover_poly('',api_cfg,first['next_cursor'])
+    assert [v['event_id'] for v in first['items']+second['items']]==['181','182','124']
+    assert upstream.call_args_list[0].args[1]['order']=='endDate,volume24hr'
+    assert upstream.call_args_list[1].args[1]['ascending']=='true'
+    assert upstream.call_args_list[1].args[1]['after_cursor']=='A'
+    assert upstream.call_args_list[1].args[1]['end_date_max']=='2026-12-19T19:00:00+00:00'
+with patch('app.get',return_value={'markets':[same_high,same_low]}),patch('app.time.time',return_value=fixed_now):
+    try:discover_poly('',api_cfg,'')
+    except Exception as exc:assert exc.status_code==502 and exc.detail=='Polymarket returned inconsistent API ordering'
+    else:raise AssertionError('Ignored secondary API criterion accepted')
+api_volume=json.dumps({'api_order':True,'filters':{'end':3},'sorts':[{'key':'volume','direction':'desc'},{'key':'total','direction':'desc'}]})
+with patch('app.get',return_value={'markets':[dict(same_high,volumeNum=40000),dict(same_low,volumeNum=20000)]}) as upstream,patch('app.time.time',return_value=fixed_now):
+    assert [v['event_id'] for v in discover_poly('high',api_volume,'')['items']]==['182']
+    assert upstream.call_args.args[1]['order']=='volume24hr,volume'
+    assert upstream.call_args.args[1]['ascending']=='false'
+try:discovery_config(json.dumps({'api_order':True,'sorts':[{'key':'end','direction':'asc'},{'key':'volume','direction':'desc'}]}),'polymarket')
+except Exception as exc:assert exc.status_code==400
+else:raise AssertionError('Mixed direction accepted')
+assert 'ordered=config.api_order?items:sortDiscovery(items,config)' in js
+assert 'const representative=config.api_order?old:' in js
+assert 'api_order:discoverySource' in js and 'apiSortDirection' in html
+print('UPSTREAM-ONLY MULTI-FIELD SORT AND API ORDER PRESERVATION CHECK: passed')

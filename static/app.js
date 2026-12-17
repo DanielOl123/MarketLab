@@ -152,15 +152,17 @@ const discoveryDefs={
  kraken:{category:['Category','category',['All','USDC','USD','EUR','Other'],'USDC'],volume:['Volume 24h','number','Minimum (USDC)',10000],price:['Price','range','Price (USDC)',[0,100000]],spread:['Spread','number','Maximum (%)',1]},
  ibkr:{}
 };
-const discoverySorts={polymarket:{volume:'Volume 24h',liquidity:'Liquidity',end:'End',price:'Price',spread:'Spread',change:'Price change 24h',newest:'Newest',name:'Name'},kraken:{volume:'Volume 24h',price:'Price',spread:'Spread',name:'Name'},ibkr:{name:'Name'}};
+const polySortLabels={end:'End',volume:'Volume 24h',total:'Volume total',liquidity:'Liquidity',start:'Start date',newest:'Created',slug:'Slug'};
+const verifiedPolySorts=globalThis.MARKETLAB_POLY_SORT_FIELDS||['end'];
+const discoverySorts={polymarket:Object.fromEntries(Object.entries(polySortLabels).filter(([k])=>verifiedPolySorts.includes(k))),kraken:{volume:'Volume 24h',price:'Price',spread:'Spread',name:'Name'},ibkr:{name:'Name'}};
 let discoverySource='kraken',discoveryState={filters:{},sort:'volume',direction:'desc'},discoveryRunning=false,discoveryController=null;
-function defaultDiscovery(s){const sort=s==='ibkr'?'name':'volume';return {filters:s==='polymarket'?{end:3}:{},sort,direction:'desc',sorts:[{key:sort,direction:'desc'}]}}
-function syncDiscoverySort(){const first=discoveryState.sorts[0];discoveryState.sort=first.key;discoveryState.direction=first.direction}
+function defaultDiscovery(s){const sort=s==='polymarket'?(Object.hasOwn(discoverySorts[s],'end')?'end':Object.keys(discoverySorts[s])[0]||'end'):s==='ibkr'?'name':'volume';const direction=s==='polymarket'?'asc':'desc';return {filters:s==='polymarket'?{end:3}:{},sort,direction,sorts:[{key:sort,direction}]}}
+function syncDiscoverySort(){const first=discoveryState.sorts[0];discoveryState.sort=first.key;discoveryState.direction=first.direction;if(discoverySource==='polymarket')for(const rule of discoveryState.sorts)rule.direction=first.direction}
 function normalizeDiscoverySorts(saved,s){const available=discoverySorts[s],seen=new Set(),rules=[];const input=Array.isArray(saved?.sorts)?saved.sorts:[{key:saved?.sort,direction:saved?.direction}];for(const rule of input){if(!rule||!Object.hasOwn(available,rule.key)||seen.has(rule.key)||!['asc','desc'].includes(rule.direction))continue;rules.push({key:rule.key,direction:rule.direction});seen.add(rule.key)}return rules.length?rules:defaultDiscovery(s).sorts}
 function loadDiscoverySettings(s){discoverySource=s;const current=rawRead('discovery-v2-'+s,null),saved=current||rawRead('discovery-v1-'+s,null),d=defaultDiscovery(s);if(saved&&typeof saved==='object'){if(current)d.filters={};for(const k of Object.keys(discoveryDefs[s]))if(Object.hasOwn(saved.filters||{},k))d.filters[k]=saved.filters[k];d.sorts=normalizeDiscoverySorts(saved,s)}discoveryState=d;syncDiscoverySort();rawStore('discovery-v2-'+s,d);stopDiscoveryUI();$('filtersPanel').hidden=true;$('sortPanel').hidden=true;$('filtersToggle').setAttribute('aria-expanded','false');$('sortToggle').setAttribute('aria-expanded','false');renderDiscoverySettings()}
 function discoveryConfigured(){const d=defaultDiscovery(discoverySource);return Object.keys(discoveryState.filters).length>0||discoveryState.sort!==d.sort||discoveryState.direction!==d.direction||discoveryState.sorts.length>1}
 function saveDiscoverySettings(){syncDiscoverySort();rawStore('discovery-v2-'+discoverySource,discoveryState);clearTimeout(searchTimer);++searchId;stopDiscoveryUI();$('results').hidden=true;closePolyPositions();status('');updateDiscoveryButtons()}
-function discoveryPayload(){const filters={};for(const [k,v] of Object.entries(discoveryState.filters)){if(k==='category'){filters[k]=v;continue}const values=Array.isArray(v)?v:[v];if(values.some(n=>n===''||!Number.isFinite(Number(n))||Number(n)<0))throw Error('Enter valid filter values');filters[k]=Array.isArray(v)?v.map(Number):Number(v);if(k==='price'&&(filters[k][0]>filters[k][1]||(discoverySource==='polymarket'&&filters[k][1]>100)))throw Error('Invalid price range');if(k==='end'&&filters[k]===0)throw Error('Enter a positive number of hours')}return JSON.stringify({...discoveryState,filters})}
+function discoveryPayload(){const filters={};for(const [k,v] of Object.entries(discoveryState.filters)){if(k==='category'){filters[k]=v;continue}const values=Array.isArray(v)?v:[v];if(values.some(n=>n===''||!Number.isFinite(Number(n))||Number(n)<0))throw Error('Enter valid filter values');filters[k]=Array.isArray(v)?v.map(Number):Number(v);if(k==='price'&&(filters[k][0]>filters[k][1]||(discoverySource==='polymarket'&&filters[k][1]>100)))throw Error('Invalid price range');if(k==='end'&&filters[k]===0)throw Error('Enter a positive number of hours')}return JSON.stringify({...discoveryState,filters,api_order:discoverySource==='polymarket'})}
 function updateDiscoveryButtons(){const count=Object.keys(discoveryState.filters).length;$('filtersToggle').textContent='Filters'+(count?' ('+count+')':'');$('filtersToggle').hidden=!Object.keys(discoveryDefs[discoverySource]).length;$('sortToggle').textContent='Sort: '+discoverySorts[discoverySource][discoveryState.sort]+(discoveryState.direction==='asc'?' ↑':' ↓')+(discoveryState.sorts.length>1?' +'+(discoveryState.sorts.length-1):'')}
 function renderDiscoverySettings(){
  const defs=discoveryDefs[discoverySource],choices=$('filterChoices'),fields=$('filterFields');choices.replaceChildren();fields.replaceChildren();
@@ -177,10 +179,10 @@ function renderDiscoverySettings(){
 }
 for(const [button,panel] of [['filtersToggle','filtersPanel'],['sortToggle','sortPanel']])$(button).onclick=()=>{$(panel).hidden=!$(panel).hidden;$(button).setAttribute('aria-expanded',String(!$(panel).hidden))};
 function renderSortSettings(){
- const root=$('sortRows'),rules=discoveryState.sorts,available=discoverySorts[discoverySource];root.replaceChildren();
+ const root=$('sortRows'),rules=discoveryState.sorts,available=discoverySorts[discoverySource],apiOnly=discoverySource==='polymarket';root.replaceChildren();$('apiSortDirection').hidden=!apiOnly;$('apiDirection').value=discoveryState.direction;
  const changed=()=>{saveDiscoverySettings();renderSortSettings()};
  for(const [i,rule] of rules.entries()){
-  const row=document.createElement('div');row.className='sort-row';
+  const row=document.createElement('div');row.className='sort-row'+(apiOnly?' api-sort-row':'');
   const criterion=document.createElement('label');criterion.textContent=i===0?'1. Sort by':(i+1)+'. Then by';
   const key=document.createElement('select');for(const [k,label] of Object.entries(available))if(k===rule.key||!rules.some(r=>r.key===k))key.add(new Option(label,k));key.value=rule.key;key.onchange=()=>{rule.key=key.value;changed()};criterion.append(key);
   const direction=document.createElement('label');direction.textContent='Direction';const dir=document.createElement('select');dir.add(new Option('Ascending ↑','asc'));dir.add(new Option('Descending ↓','desc'));dir.value=rule.direction;dir.onchange=()=>{rule.direction=dir.value;changed()};direction.append(dir);
@@ -188,11 +190,12 @@ function renderSortSettings(){
   const button=(label,tip,disabled,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.title=tip;b.setAttribute('aria-label',tip);b.disabled=disabled;b.onclick=fn;actions.append(b)};
   const move=d=>{[rules[i],rules[i+d]]=[rules[i+d],rules[i]];changed()};
   button('↑','Higher priority',i===0,()=>move(-1));button('↓','Lower priority',i===rules.length-1,()=>move(1));button('×','Remove criterion',rules.length===1,()=>{rules.splice(i,1);changed()});
-  row.append(criterion,direction,actions);root.append(row)
+  row.append(criterion);if(!apiOnly)row.append(direction);row.append(actions);root.append(row)
  }
  $('addSort').disabled=rules.length>=Object.keys(available).length;
 }
-$('addSort').onclick=()=>{const rules=discoveryState.sorts;const key=Object.keys(discoverySorts[discoverySource]).find(k=>!rules.some(r=>r.key===k));if(!key)return;rules.push({key,direction:key==='end'||key==='spread'||key==='name'?'asc':'desc'});saveDiscoverySettings();renderSortSettings()};
+$('apiDirection').onchange=()=>{for(const r of discoveryState.sorts)r.direction=$('apiDirection').value;saveDiscoverySettings();renderSortSettings()};
+$('addSort').onclick=()=>{const rules=discoveryState.sorts;const key=Object.keys(discoverySorts[discoverySource]).find(k=>!rules.some(r=>r.key===k));if(!key)return;rules.push({key,direction:discoverySource==='polymarket'?discoveryState.direction:key==='end'||key==='spread'||key==='name'?'asc':'desc'});saveDiscoverySettings();renderSortSettings()};
 $('resetFilters').onclick=()=>{discoveryState.filters={};saveDiscoverySettings();renderDiscoverySettings()};
 $('resetSort').onclick=()=>{discoveryState.sorts=defaultDiscovery(discoverySource).sorts;saveDiscoverySettings();renderSortSettings()};
 $('discoverSearch').onclick=()=>{if(discoveryRunning){cancelDiscovery();return}clearTimeout(searchTimer);$('query').blur();$('filtersPanel').hidden=true;$('sortPanel').hidden=true;$('filtersToggle').setAttribute('aria-expanded','false');$('sortToggle').setAttribute('aria-expanded','false');searchMarkets(true)};
@@ -200,12 +203,12 @@ function setDiscoveryRunning(running){discoveryRunning=running;const b=$('discov
 function stopDiscoveryUI(){if(discoveryController){discoveryController.abort();discoveryController=null}setDiscoveryRunning(false)}
 function cancelDiscovery(){clearTimeout(searchTimer);++searchId;stopDiscoveryUI();status('Search stopped · partial results')}
 function compareDiscovery(a,b,config){const rules=config.sorts||[{key:config.sort,direction:config.direction}];for(let i=0;i<rules.length;i++){const x=a.sort_values?.[i]??(i===0?a.sort_value:null),y=b.sort_values?.[i]??(i===0?b.sort_value:null);if(x==null&&y==null)continue;if(x==null)return 1;if(y==null)return -1;const cmp=typeof x==='string'?(x<y?-1:x>y?1:0):x-y;if(cmp)return (rules[i].direction==='asc'?1:-1)*cmp}return 0}
-function mergeDiscoveryEvent(old,item,config){if(!old||!Array.isArray(item.matched_position_ids)||!Array.isArray(old.matched_position_ids))return item;const representative=compareDiscovery(old,item,config)<=0?old:item;const ids=[...new Set([...old.matched_position_ids,...item.matched_position_ids])];return {...representative,matched_position_ids:ids,match_count:ids.length}}
+function mergeDiscoveryEvent(old,item,config){if(!old||!Array.isArray(item.matched_position_ids)||!Array.isArray(old.matched_position_ids))return item;const representative=config.api_order?old:compareDiscovery(old,item,config)<=0?old:item;const ids=[...new Set([...old.matched_position_ids,...item.matched_position_ids])];return {...representative,matched_position_ids:ids,match_count:ids.length}}
 function sortDiscovery(items,config){return items.slice().sort((a,b)=>compareDiscovery(a,b,config))}
 function discoveryMetricsLine(metrics){if(!metrics)return null;const el=document.createElement('small');el.className='result-discovery-meta';const num=(v,d=2)=>Number.isFinite(v)?v.toLocaleString('en-US',{maximumFractionDigits:d}):'—';el.textContent='Volume 24h: '+(Number.isFinite(metrics.volume24h)?'$'+num(metrics.volume24h):'—')+' · Spread: '+(Number.isFinite(metrics.spread_cents)?num(metrics.spread_cents,4)+'¢':'—')+' · End: '+formatEndDate(metrics.end_date);el.title='Polymarket contract snapshot at search or position lookup; not a live quote';return el}
 function createDiscoveryEventButton(event,payload){const b=document.createElement('button');b.type='button';const line=document.createElement('span');line.className='result-line';const name=document.createElement('span');name.className='result-name';name.textContent=event.label;const arrow=document.createElement('span');arrow.textContent='›';line.append(name,arrow);const info=document.createElement('small');info.textContent=event.match_count+' matching positions';b.append(line,info);if(event.matching_contract&&event.matching_contract!==event.label){const contract=document.createElement('small');contract.className='result-matching-contract';contract.textContent=event.matching_contract;b.append(contract)}const meta=discoveryMetricsLine(event.discovery_metrics);if(meta)b.append(meta);b.onclick=()=>openPolyEvent({...event,discovery:payload});return b}
 function showDiscoveryEvents(items,config,payload,rendered){
- const root=$('results'),ordered=sortDiscovery(items,config),wanted=new Set();let anchor=root.firstChild;
+ const root=$('results'),ordered=config.api_order?items:sortDiscovery(items,config),wanted=new Set();let anchor=root.firstChild;
  for(const event of ordered){
   const key=event.event_id;wanted.add(key);let entry=rendered.get(key);
   // Only rebuild a row if its visible event data changed. Reuse unchanged DOM nodes and preserve scrolling.

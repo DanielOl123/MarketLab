@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.46')
+app=FastAPI(title='MarketLab',version='0.9.47')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -109,8 +109,8 @@ def get(url,params=None):
             _gamma_connections.session=requests.Session()
         requester=_gamma_connections.session
     r=requester.get(url,params=params,timeout=(4,9),headers={'Accept':'application/json','User-Agent':'MarketLab/0.6'});r.raise_for_status()
-    if url.endswith('/markets/keyset') and (params or {}).get('order')=='endDate' and r.headers.get('X-Order-Fallback'):
-        raise ValueError('Polymarket rejected end-date ordering')
+    if url.endswith('/markets/keyset') and (params or {}).get('order') and r.headers.get('X-Order-Fallback'):
+        raise ValueError('Polymarket rejected end-date ordering' if params['order']=='endDate' else 'Polymarket rejected requested API ordering')
     return r.json()
 
 def row(t,o,h,l,c,v):return dict(time=int(t),open=float(o),high=float(h),low=float(l),close=float(c),volume=float(v))
@@ -517,6 +517,7 @@ def get_poly_event(event_id:str,filters:str=''):
 # Discovery snapshots are separate from live chart quotes.
 DISCOVERY_FIELDS={'polymarket':{'category','volume','liquidity','end','price','spread','change'},'kraken':{'category','volume','price','spread'},'ibkr':set()}
 DISCOVERY_SORT={'polymarket':{'volume','liquidity','end','price','spread','change','newest','name'},'kraken':{'volume','price','spread','name'},'ibkr':{'name'}}
+POLY_API_SORT={'end':'endDate','volume':'volume24hr','total':'volume','liquidity':'liquidity','start':'startDate','newest':'createdAt','slug':'slug'}
 def discovery_number(value):
     if isinstance(value,bool) or value is None or value=='':return None
     try:
@@ -554,17 +555,20 @@ def discovery_config(raw,source):
                 number=discovery_number(value)
                 if number is None or number<0 or (key=='end' and number==0):raise ValueError()
                 result[key]=number
+        api_order=source=='polymarket' and data.get('api_order') is True
+        available=set(POLY_API_SORT) if api_order else DISCOVERY_SORT[source]
         sorts=data.get('sorts')
         if sorts is None:
             sorts=[{'key':data.get('sort','name' if source=='ibkr' else 'volume'),'direction':data.get('direction','desc')}]
-        if not isinstance(sorts,list) or not 1<=len(sorts)<=len(DISCOVERY_SORT[source]):raise ValueError()
+        if not isinstance(sorts,list) or not 1<=len(sorts)<=len(available):raise ValueError()
         rules=[];seen=set()
         for rule in sorts:
             if not isinstance(rule,dict):raise ValueError()
             key=rule.get('key');direction=rule.get('direction')
-            if not isinstance(key,str) or key not in DISCOVERY_SORT[source] or key in seen or direction not in ('asc','desc'):raise ValueError()
+            if not isinstance(key,str) or key not in available or key in seen or direction not in ('asc','desc'):raise ValueError()
             seen.add(key);rules.append({'key':key,'direction':direction})
-        return {'filters':result,'sort':rules[0]['key'],'direction':rules[0]['direction'],'sorts':rules}
+        if api_order and any(r['direction']!=rules[0]['direction'] for r in rules):raise ValueError()
+        return {'filters':result,'sort':rules[0]['key'],'direction':rules[0]['direction'],'sorts':rules,'api_order':api_order}
     except (ValueError,TypeError,KeyError):raise HTTPException(400,'Invalid filter or sort settings')
 def discovery_categories(event,market):
     values=set()
@@ -666,12 +670,12 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
             values=discovery_sort_values(metrics,str(event.get('title') or pos['label']) if event_ranking else pos['label'],config)
             positions.append({**pos,'sort_value':values[0],'sort_values':values})
         if positions:
-            positions=discovery_sort(positions,config)
+            if not config.get('api_order'):positions=discovery_sort(positions,config)
             result.append({**contract,'positions':positions,'sort_value':positions[0]['sort_value'],'sort_values':positions[0]['sort_values'],'discovery_metrics':snapshot})
-    return discovery_sort(result,config)
+    return result if config.get('api_order') else discovery_sort(result,config)
 
 def discovery_market_mode(q,config):
-    return not q.strip() and ('end' in config['filters'] or (config['sort']=='end' and config['direction']=='asc'))
+    return config.get('api_order',False) or (not q.strip() and ('end' in config['filters'] or (config['sort']=='end' and config['direction']=='asc')))
 def market_discovery_cursor(cursor,now):
     import json
     if not cursor:return '',now,None
@@ -682,7 +686,7 @@ def market_discovery_cursor(cursor,now):
 def merge_market_discovery(old,new,config):
     if old is None:return new
     # The representative is the best single matching contract under all requested priorities.
-    representative=discovery_sort([old,new],config)[0]
+    representative=old if config.get('api_order') else discovery_sort([old,new],config)[0]
     ids=sorted(set(old['matched_position_ids'])|set(new['matched_position_ids']))
     return {**representative,'matched_position_ids':ids,'match_count':len(ids)}
 def poly_market_discovery_page(config,cursor,now):
@@ -731,7 +735,77 @@ def poly_market_discovery_page(config,cursor,now):
     next_cursor=json.dumps({'after':next_after,'since':since,'last':last},separators=(',',':')) if next_after and not past_cutoff else None
     return list(result.values()),next_cursor,len(markets)
 
+
+def poly_api_sort_vector(m,keys):
+    values=[]
+    for key in keys:
+        if key=='end':v=discovery_time(poly_end_date(m))
+        elif key in ('start','newest'):v=discovery_time(m.get(POLY_API_SORT[key]))
+        elif key=='slug':v=m.get('slug') if isinstance(m.get('slug'),str) else None
+        elif key=='volume':v=poly_discovery_volume(m)
+        elif key=='total':v=discovery_number(m.get('volumeNum',m.get('volume')))
+        else:v=discovery_number(m.get('liquidityNum',m.get('liquidity')))
+        values.append(v)
+    return values
+def poly_api_order_compare(left,right):
+    # Unknown field values make this comparison inconclusive; never reorder to compensate.
+    for a,b in zip(left,right):
+        if a is None or b is None:return 0
+        if a<b:return -1
+        if a>b:return 1
+    return 0
+def poly_api_discovery_page(q,config,cursor,now):
+    import json
+    keys=[r['key'] for r in config['sorts']]
+    asc=config['direction']=='asc';order=','.join(POLY_API_SORT[k] for k in keys)
+    since=now;after='';last=None
+    if cursor:
+        state=json.loads(cursor);since=discovery_number(state['since']);after=state['after'];last=state['last']
+        if since is None or since>now+60 or not isinstance(after,str) or not after or state.get('order')!=order or state.get('asc')!=asc or not isinstance(last,(list,type(None))) or (last is not None and len(last)!=len(keys)):raise ValueError('Invalid API cursor')
+    iso=lambda ts:datetime.fromtimestamp(ts,timezone.utc).isoformat()
+    params={'closed':'false','limit':100,'order':order,'ascending':str(asc).lower(),'end_date_min':iso(since)}
+    cutoff=since+config['filters']['end']*86400 if 'end' in config['filters'] else None
+    if cutoff is not None:params['end_date_max']=iso(cutoff)
+    if 'category' in config['filters']:params['include_tag']='true'
+    if after:params['after_cursor']=after
+    data=get('https://gamma-api.polymarket.com/markets/keyset',params)
+    markets=data['markets'];next_after=data.get('next_cursor') or None
+    if not isinstance(markets,list):raise ValueError('Invalid market response')
+    if next_after and (not isinstance(next_after,str) or next_after==after):raise ValueError('Repeated market cursor')
+    result={};past_cutoff=False
+    terms=q.casefold().split()
+    for m in markets:
+        if not isinstance(m,dict):raise ValueError('Invalid market')
+        vector=poly_api_sort_vector(m,keys)
+        if last is not None and poly_api_order_compare(last,vector)*(1 if asc else -1)>0:raise ValueError('Polymarket returned inconsistent API ordering')
+        last=vector
+        end=discovery_time(poly_end_date(m))
+        if cutoff is not None and end is not None and end>cutoff:
+            if keys[0]=='end' and asc:past_cutoff=True
+            continue
+        if not poly_tradeable(m) or end is None or end<=now or not poly_discovery_prefilter(m,config,since,end):continue
+        parents=m.get('events') or []
+        if not isinstance(parents,list):raise ValueError('Invalid market events')
+        candidates=[(e,poly_event_summary(e)) for e in parents if isinstance(e,dict)]
+        if not candidates:
+            mid=str(m.get('id') or '')
+            if not mid.isdigit() or len(mid)>30:raise ValueError('Market without valid event or ID')
+            label=str(m.get('question') or 'Market')
+            candidates=[({}, {'event_id':'m-'+mid,'label':label,'closed':False,'end_date':poly_end_date(m)})]
+        for e,summary in candidates:
+            if not summary:continue
+            hay=' '.join(str(v or '') for v in (summary['label'],m.get('question'),m.get('slug'),e.get('slug'),m.get('groupItemTitle'))).casefold()
+            if terms and not all(term in hay for term in terms):continue
+            contracts=poly_discovery_contracts({**e,'title':summary['label'],'markets':[m]},config,since,event_ranking=True)
+            if not contracts:continue
+            representative=contracts[0];ids=list(dict.fromkeys(v['id'] for c in contracts for v in c['positions']))
+            item={**summary,'match_count':len(ids),'matched_position_ids':ids,'sort_value':vector[0],'sort_values':vector,'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']}
+            eid=summary['event_id'];result[eid]=merge_market_discovery(result.get(eid),item,config)
+    next_cursor=json.dumps({'after':next_after,'since':since,'last':last,'order':order,'asc':asc},separators=(',',':')) if next_after and not past_cutoff else None
+    return list(result.values()),next_cursor,len(markets)
+
 def poly_discovery_page(q,config,cursor,now):
+    if config.get('api_order'):return poly_api_discovery_page(q,config,cursor,now)
     if discovery_market_mode(q,config):return poly_market_discovery_page(config,cursor,now)
     if q.strip():
         page=int(cursor or '1')
@@ -766,9 +840,9 @@ def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1):
     except HTTPException:raise
     except Exception as exc:
         detail='Polymarket discovery page unavailable'
-        if isinstance(exc,ValueError) and str(exc) in ('Polymarket returned non-ascending end dates','Polymarket rejected end-date ordering','Repeated market cursor','Repeated search page'):detail=str(exc)
+        if isinstance(exc,ValueError) and str(exc) in ('Polymarket returned non-ascending end dates','Polymarket rejected end-date ordering','Polymarket rejected requested API ordering','Polymarket returned inconsistent API ordering','Repeated market cursor','Repeated search page'):detail=str(exc)
         raise HTTPException(502,detail)
-    return {'items':discovery_sort(items,config),'next_cursor':next_cursor,'scanned':count,'pages':1,'page_error':None,'scan_unit':'contracts' if market_mode else 'events'}
+    return {'items':items if config.get('api_order') else discovery_sort(items,config),'next_cursor':next_cursor,'scanned':count,'pages':1,'page_error':None,'scan_unit':'contracts' if market_mode else 'events'}
 
 @app.get('/api/kraken/discover')
 def discover_kraken(q:str='',filters:str=''):
