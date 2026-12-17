@@ -222,3 +222,7 @@ MarketLab groups main and More Markets events with the same exact Polymarket slu
 
 ### v0.9.53
 Keep the three previously verified Polymarket sort choices visible across builds even when a fresh sample has tied values and is inconclusive. Native Volume/Liquidity requests still reject API fallback and inconsistent ordering at runtime. More Markets grouping and saved filters remain unchanged.
+
+
+### v0.9.54
+End scans three independent open-event streams: explicit live, future startTime, and future endDate. The last covers pending predictions in every category, including events with no live stage and no scheduled start. Non-game open events with a future deadline are internally classified Upcoming (pending outcome); completed or expired events and games with unknown current status are excluded. Existing market filters and cross-stream event grouping remain unchanged. Sports futures without game timing use their published deadline, not a fabricated match duration.

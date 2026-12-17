@@ -449,7 +449,7 @@ with patch('app.get',side_effect=[{'events':[playing,finished,unknown],'next_cur
     second=discover_poly('',event_end_cfg,first['next_cursor'])
     third=discover_poly('',event_end_cfg,second['next_cursor'])
     assert first['scan_unit']=='events' and [e['event_id'] for e in first['items']]==['910']
-    assert [e['event_id'] for e in third['items']]==['911','912'] and third['next_cursor'] is None
+    assert [e['event_id'] for e in third['items']]==['911','912'] and json.loads(third['next_cursor'])['phase']=='deadline'
     assert upstream.call_args_list[0].args[1]['live']=='true'
     assert upstream.call_args_list[1].args[1]['after_cursor']=='L'
     assert upstream.call_args_list[2].args[1]['start_time_min']==now_iso
@@ -498,3 +498,35 @@ print('MORE MARKETS EXACT EVENT GROUPING, SIBLING LOOKUP AND OUTCOME DEDUPLICATI
 
 assert "const verifiedPolySorts=['end','volume','liquidity']" in js
 print('PERSIST THREE SORT OPTIONS CHECK: passed')
+
+# All categories: deadline-based pending outcomes coexist with scheduled and live games.
+from app import CATEGORY_ALIASES,poly_event_end_page,poly_discovery_contracts
+categories=list(CATEGORY_ALIASES)+['weather','world','other']
+pending=[]
+for i,category in enumerate(categories):
+    event={**non_sport,'id':str(970+i),'slug':'prediction-'+category,'title':'Prediction '+category,'category':category,'tags':[{'slug':category}],'startTime':None,'live':False,'endDate':'2026-12-16T19:45:00Z'}
+    event['markets']=[{**non_sport['markets'][0],'endDate':event['endDate']}]
+    assert event_end_timing(event,fixed_now)['event_status']=='Upcoming'
+    assert not event_end_timing(event,fixed_now)['estimated_end']
+    pending.append(event)
+# Started prediction markets can remain pending; started games without live confirmation cannot.
+assert event_end_timing({**pending[1],'startTime':'2026-12-15T10:00:00Z'},fixed_now)['event_status']=='Upcoming'
+assert event_end_timing(unknown,fixed_now) is None
+for change in ({'ended':True},{'closed':True},{'resolved':True},{'archived':True},{'endDate':None},{'endDate':'2026-12-16T18:00:00Z'}):
+    assert event_end_timing({**pending[1],**change},fixed_now) is None
+with patch('app.get',side_effect=[{'events':[playing]},{'events':[soon]},{'events':pending[:4],'next_cursor':'D'},{'events':pending[4:]+[finished,unknown]}]) as upstream,patch('app.time.time',return_value=fixed_now):
+    pages=[];cursor=''
+    for i in range(4):
+        page=discover_poly('',event_end_cfg,cursor);pages.extend(page['items']);cursor=page['next_cursor']
+    assert cursor is None and len(pages)==len(categories)+2
+    assert {e['event_id'] for e in pages}=={'910','911'}|{e['id'] for e in pending}
+    assert upstream.call_args_list[2].args[1]['end_date_min']==now_iso
+    assert upstream.call_args_list[2].args[1]['end_date_max']=='2026-12-18T19:00:00+00:00'
+    assert 'start_time_min' not in upstream.call_args_list[2].args[1]
+    assert upstream.call_args_list[3].args[1]['after_cursor']=='D'
+    ordered=discovery_sort(pages,discovery_config(event_end_cfg,'polymarket'))
+    assert ordered[0]['event_id']==pending[0]['id'] and ordered[-1]['event_id']=='911'
+for category,event in zip(categories,pending):
+    cfg=discovery_config(json.dumps({'api_order':True,'event_end_sort':True,'filters':{'category':category},'sort':'end','direction':'asc'}),'polymarket')
+    assert poly_discovery_contracts(event,cfg,fixed_now)
+print('ALL CATEGORY END LIFECYCLES, DEADLINE PAGINATION AND FILTERS CHECK: passed')

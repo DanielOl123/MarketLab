@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.53')
+app=FastAPI(title='MarketLab',version='0.9.54')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -732,26 +732,32 @@ def event_sport_duration(event):
         if any('-'+alias+'-' in v for v in normalized for alias in aliases):return minutes
     return None
 def event_end_timing(event,now):
-    if not poly_tradeable(event):return None
+    if not poly_tradeable(event) or event.get('resolved') is True:return None
     finished=discovery_time(event.get('finishedTimestamp'))
     game_status=str(event.get('gameStatus') or '').lower().strip()
-    if event.get('ended') is True or (finished is not None and finished<=now) or game_status in ('finished','ended','final','completed','cancelled','canceled','abandoned','ft'):return None
+    if event.get('ended') is True or (finished is not None and finished<=now) or game_status in ('finished','ended','final','completed','cancelled','canceled','abandoned','ft','resolved'):return None
     start=event_start_timestamp(event)
+    deadline=discovery_time(event.get('endDate'))
+    minutes=event_sport_duration(event)
+    # A sport-related prediction (e.g. season winner) is not necessarily a scheduled game.
+    game=bool(event.get('gameId') or game_status or (start is not None and minutes is not None) or any(m.get('gameStartTime') for m in event.get('markets') or [] if isinstance(m,dict)))
     if event.get('live') is True:
         status='Live'
-    elif start is not None and start>now:
+    elif game:
+        if start is None or start<=now:return None
+        status='Upcoming'
+    elif deadline is not None and deadline>now:
+        # Open, non-game outcome pending. Gamma has no universal upcoming flag.
+        # This is our internal classification, not a claim that its market has not opened.
         status='Upcoming'
     else:return None
-    minutes=event_sport_duration(event)
-    if minutes is not None:
-        # Without a verified live clock, use the known start and typical wall duration.
-        # Overrunning live games retain a small rolling estimate, never a past finish.
+    if minutes is not None and (game or status=='Live'):
         end=(start if start is not None else now)+minutes*60
         if status=='Live':end=max(end,now+15*60)
         estimated=True
     else:
-        end=discovery_time(event.get('endDate'))
-        if end is None or end<=now or (status=='Upcoming' and end<start):return None
+        end=deadline
+        if end is None or end<=now or (game and status=='Upcoming' and start is not None and end<start):return None
         estimated=False
     return {'event_status':status,'expected_end':end,'estimated_end':estimated,
             'end_date':datetime.fromtimestamp(end,timezone.utc).isoformat()}
@@ -951,18 +957,21 @@ def poly_named_discovery_page(q,cursor):
 
 def poly_event_end_page(config,cursor,now):
     import json
-    # Two independent event streams. No endDate restriction on the upstream query:
-    # a currently playing match may have a settlement deadline days in the future.
+    # Live and scheduled-start streams have no upstream deadline restriction.
+    # The deadline stream additionally covers every open category without game start data.
     since=now;phase='live';after=''
     if cursor:
         state=json.loads(cursor);since=discovery_number(state['since']);phase=state['phase'];after=state['after']
-        if since is None or since>now+60 or since<now-86400 or phase not in ('live','upcoming') or not isinstance(after,str):raise ValueError('Invalid event cursor')
+        if since is None or since>now+60 or since<now-86400 or phase not in ('live','upcoming','deadline') or not isinstance(after,str):raise ValueError('Invalid event cursor')
     params={'closed':'false','limit':100,'order':'id','ascending':'true'}
     iso=lambda ts:datetime.fromtimestamp(ts,timezone.utc).isoformat()
     if phase=='live':params['live']='true'
-    else:
+    elif phase=='upcoming':
         params['start_time_min']=iso(since)
         if 'end' in config['filters']:params['start_time_max']=iso(since+config['filters']['end']*86400)
+    else:
+        params['end_date_min']=iso(since)
+        if 'end' in config['filters']:params['end_date_max']=iso(since+config['filters']['end']*86400)
     if after:params['after_cursor']=after
     data=get('https://gamma-api.polymarket.com/events/keyset',params)
     events=data['events'];next_after=data.get('next_cursor') or None
@@ -983,7 +992,8 @@ def poly_event_end_page(config,cursor,now):
               'sort_value':timing['expected_end'],'sort_values':[timing['expected_end']],
               'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']}
         result[summary['event_id']]=item
-    state={'since':since,'phase':phase,'after':next_after} if next_after else {'since':since,'phase':'upcoming','after':''} if phase=='live' else None
+    following={'live':'upcoming','upcoming':'deadline'}.get(phase)
+    state={'since':since,'phase':phase,'after':next_after} if next_after else {'since':since,'phase':following,'after':''} if following else None
     return discovery_sort(list(result.values()),config),json.dumps(state,separators=(',',':')) if state else None,len(events)
 
 def poly_discovery_page(q,config,cursor,now):
