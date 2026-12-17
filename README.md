@@ -218,3 +218,7 @@ Polymarket Sort offers End, Volume 24h and Liquidity (Volume/Liquidity remain ve
 
 ### v0.9.52
 MarketLab groups main and More Markets events with the same exact Polymarket slug stem into one discovery card across pages and sort modes. Match counts deduplicate outcome tokens; opening a card also looks up its exact sibling slug and combines available positions while retaining existing filters, individual market links and condition IDs. Missing siblings (404) are normal; failed lookups are shown as partial. No fuzzy title merge, and distinct dated matches remain distinct.
+
+
+### v0.9.53
+Keep the three previously verified Polymarket sort choices visible across builds even when a fresh sample has tied values and is inconclusive. Native Volume/Liquidity requests still reject API fallback and inconsistent ordering at runtime. More Markets grouping and saved filters remain unchanged.

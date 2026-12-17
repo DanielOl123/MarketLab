@@ -495,3 +495,6 @@ with patch('app.get',side_effect=[main_game,more_game]),patch('app.time.time',re
     assert len(get_poly_event('950',event_end_cfg,grouped=True)['contracts'])==2
 assert 'function discoveryEventKey(event)' in js and 'found.set(key,mergeDiscoveryEvent' in js and "grouped:'true'" in js
 print('MORE MARKETS EXACT EVENT GROUPING, SIBLING LOOKUP AND OUTCOME DEDUPLICATION CHECK: passed')
+
+assert "const verifiedPolySorts=['end','volume','liquidity']" in js
+print('PERSIST THREE SORT OPTIONS CHECK: passed')

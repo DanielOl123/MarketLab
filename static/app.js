@@ -153,7 +153,8 @@ const discoveryDefs={
  ibkr:{}
 };
 const polySortLabels={end:'End',volume:'Volume 24h',liquidity:'Liquidity'};
-const verifiedPolySorts=[...new Set(['end',...(globalThis.MARKETLAB_POLY_SORT_FIELDS||[]).filter(k=>k==='volume'||k==='liquidity')])];
+// Keep previously verified native Volume/Liquidity visible when a build sample has tied values; runtime API ordering checks still apply.
+const verifiedPolySorts=['end','volume','liquidity'];
 const verifiedPolyCombos=verifiedPolySorts.map(k=>[k]);
 function allowedPolyOrder(keys){return verifiedPolyCombos.some(c=>c.length===keys.length&&c.every((k,i)=>k===keys[i]))}
 const discoverySorts={polymarket:Object.fromEntries(Object.entries(polySortLabels).filter(([k])=>verifiedPolySorts.includes(k))),kraken:{volume:'Volume 24h',price:'Price',spread:'Spread',name:'Name'},ibkr:{name:'Name'}};
