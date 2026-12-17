@@ -206,3 +206,7 @@ Restore a minimum 24-hour trading volume of $10,000 using Gamma volume24hr (not 
 
 ### v0.9.24
 Removed the dedicated Polymarket strategy scanner, its configuration and live strategy panes, and its API routes. General market search, charts, formula indicators and watchlists remain unchanged. Earlier strategy entries are historical release notes.
+
+
+### v0.9.50
+Polymarket Search (or Enter) uses two explicit modes: blank Find an event scans the general market universe with the configured filters and verified upstream sorting; nonblank text queries Gamma public-search directly and matches all case-insensitive terms only against the event title. Name search retains upstream relevance order, paginates results, ignores general filters/sort (including the 48-hour horizon), and opens all currently tradeable positions in the selected event. Changing text does not start a search until submitted. Kraken and IBKR labels and behavior are unchanged.

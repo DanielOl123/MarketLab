@@ -393,7 +393,7 @@ with patch('app.get',return_value={'markets':[same_high,same_low]}),patch('app.t
     else:raise AssertionError('Ignored secondary API criterion accepted')
 api_volume=json.dumps({'api_order':True,'filters':{'end':3},'sorts':[{'key':'volume','direction':'desc'},{'key':'total','direction':'desc'}]})
 with patch('app.get',return_value={'markets':[dict(same_high,volumeNum=40000),dict(same_low,volumeNum=20000)]}) as upstream,patch('app.time.time',return_value=fixed_now):
-    assert [v['event_id'] for v in discover_poly('high',api_volume,'')['items']]==['182']
+    assert [v['event_id'] for v in discover_poly('',api_volume,'')['items']]==['182','181']
     assert upstream.call_args.args[1]['order']=='volume24hr,volume'
     assert upstream.call_args.args[1]['ascending']=='false'
 try:discovery_config(json.dumps({'api_order':True,'sorts':[{'key':'end','direction':'asc'},{'key':'volume','direction':'desc'}]}),'polymarket')
@@ -413,3 +413,17 @@ with patch('app.get',return_value={'markets':[]}) as upstream,patch('app.time.ti
     discover_poly('',end48,'')
     assert upstream.call_args.args[1]['end_date_max']=='2026-12-18T19:00:00+00:00'
 print('48-HOUR DEFAULT AND API CUTOFF CHECK: passed')
+
+# Named search must never scan the global order book discovery universe or match contract-only words.
+named_event={**sample_event,'id':'901','title':'Example High match','markets':[{**sample_event['markets'][0],'endDate':'2030-01-01T00:00:00Z'},{**sample_event['markets'][1],'closed':True}]}
+wrong_title={**named_event,'id':'902','title':'Other event','markets':[{**named_event['markets'][0],'question':'Example High match'}]}
+closed_named={**named_event,'id':'903','closed':True}
+with patch('app.get',side_effect=[{'events':[wrong_title,closed_named],'pagination':{'hasMore':True}},{'events':[named_event],'pagination':{'hasMore':False}}]) as upstream:
+    first=discover_poly('EXAMPLE high',end48,'')
+    assert first['items']==[] and first['next_cursor']=='2' and first['scan_unit']=='events'
+    second=discover_poly('EXAMPLE high',end48,first['next_cursor'])
+    assert [e['event_id'] for e in second['items']]==['901'] and second['items'][0]['match_count']==2 and second['next_cursor'] is None
+    assert all(c.args[0].endswith('/public-search') and c.args[1]['q']=='EXAMPLE high' and 'end_date_max' not in c.args[1] for c in upstream.call_args_list)
+assert 'Find an event' in html and "s==='polymarket'?'Find an event':'Find a market'" in js
+assert "if(s==='polymarket')return searchPolyDiscovery(q,gen)" in js and "eventPayload=q?'':payload" in js
+print('EXPLICIT EVENT TITLE SEARCH AND EMPTY GENERAL DISCOVERY CHECK: passed')

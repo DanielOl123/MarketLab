@@ -441,6 +441,10 @@ def poly_search(q:str=Query(min_length=2,max_length=100)):
 def poly_tradeable(m):
     return isinstance(m,dict) and not (m.get('closed') or m.get('archived') or m.get('active') is False or m.get('acceptingOrders') is False or m.get('enableOrderBook') is False)
 
+def poly_event_title_matches(title,q):
+    terms=q.casefold().split()
+    return all(term in title.casefold() for term in terms)
+
 def poly_event_summary(event):
     if not poly_tradeable(event):return None
     eid=str(event.get('id') or '')
@@ -488,7 +492,7 @@ def search_poly_events(q:str=Query(default='',max_length=100)):
         for event in events:
             if not isinstance(event,dict):continue
             summary=poly_event_summary(event)
-            if summary and summary['event_id'] not in seen and (not isinstance(event.get('markets'),list) or bool(poly_event_contracts(event))):
+            if summary and poly_event_title_matches(summary['label'],q) and summary['event_id'] not in seen and (not isinstance(event.get('markets'),list) or bool(poly_event_contracts(event))):
                 seen.add(summary['event_id']);result.append(summary)
         return sorted(result,key=lambda e:e['closed'])
     except Exception:raise HTTPException(502,'Polymarket event search unavailable')
@@ -675,7 +679,7 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
     return result if config.get('api_order') else discovery_sort(result,config)
 
 def discovery_market_mode(q,config):
-    return config.get('api_order',False) or (not q.strip() and ('end' in config['filters'] or (config['sort']=='end' and config['direction']=='asc')))
+    return not q.strip() and (config.get('api_order',False) or 'end' in config['filters'] or (config['sort']=='end' and config['direction']=='asc'))
 def market_discovery_cursor(cursor,now):
     import json
     if not cursor:return '',now,None
@@ -804,8 +808,30 @@ def poly_api_discovery_page(q,config,cursor,now):
     next_cursor=json.dumps({'after':next_after,'since':since,'last':last,'order':order,'asc':asc},separators=(',',':')) if next_after and not past_cutoff else None
     return list(result.values()),next_cursor,len(markets)
 
+def poly_named_discovery_page(q,cursor):
+    # Explicit name search is independent of general discovery filters and API market ordering.
+    page=int(cursor or '1')
+    if page<1:raise ValueError('Invalid page')
+    data=get('https://gamma-api.polymarket.com/public-search',{'q':q.strip(),'limit_per_type':50,'page':page,'search_profiles':'false','search_tags':'false'})
+    events=data.get('events') or []
+    if not isinstance(events,list):raise ValueError('Invalid event search response')
+    result=[];seen=set()
+    for event in events:
+        summary=poly_event_summary(event)
+        if not summary or summary['event_id'] in seen or not poly_event_title_matches(summary['label'],q):continue
+        contracts=poly_event_contracts(event)
+        ids=list(dict.fromkeys(v['id'] for c in contracts for v in c['positions']))
+        if not ids:continue
+        seen.add(summary['event_id'])
+        result.append({**summary,'match_count':len(ids),'matched_position_ids':ids})
+    pagination=data.get('pagination') or {}
+    next_cursor=str(page+1) if pagination.get('hasMore') and events else None
+    return result,next_cursor,len(events)
+
 def poly_discovery_page(q,config,cursor,now):
-    if config.get('api_order'):return poly_api_discovery_page(q,config,cursor,now)
+    if config.get('api_order'):
+        if q.strip():return poly_named_discovery_page(q,cursor)
+        return poly_api_discovery_page(q,config,cursor,now)
     if discovery_market_mode(q,config):return poly_market_discovery_page(config,cursor,now)
     if q.strip():
         page=int(cursor or '1')
@@ -822,7 +848,7 @@ def poly_discovery_page(q,config,cursor,now):
     result=[]
     for event in events:
         summary=poly_event_summary(event)
-        if not summary:continue
+        if not summary or not poly_event_title_matches(summary['label'],q):continue
         contracts=poly_discovery_contracts(event,config,now,event_ranking=True)
         if not contracts:continue
         representative=contracts[0]
