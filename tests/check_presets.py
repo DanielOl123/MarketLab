@@ -338,7 +338,7 @@ with patch('app.get',return_value={'markets':[]}) as upstream,patch('app.time.ti
     assert upstream.call_args.args[1]['end_date_max']=='2026-12-17T07:00:00+00:00'
 assert "end:['End','number','Within (hours)',2]" in js and "end_priority:'End Priority'" in js and "end:'End'" not in js and 'Number(v)/24' in js
 assert 'discover-parallel' not in js and 'discover-parallel' not in Path('app.py').read_text()
-assert 'batch:first' not in js and 'Math.max(0,650-' in js
+assert 'batch:first' not in js and 'Math.max(0,200-' in js
 print('SINGLE STREAM, CUSTOM END HOURS AND FIXED CUTOFF CHECK: passed')
 
 # Multi-level sorting, mixed directions, null-last, and best grouped representative.
