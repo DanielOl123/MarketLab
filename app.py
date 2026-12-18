@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.63')
+app=FastAPI(title='MarketLab',version='0.9.64')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -356,7 +356,7 @@ def aggregate(rows, unit, n, base):
     if out and rows[0]['time']>out[0]['time']: out=out[1:]
     return out
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=16)
 def kraken_raw(pair,base,slot):
     j=get('https://api.kraken.com/0/public/OHLC',{'pair':pair,'interval':base})
     if j.get('error'): raise ValueError('Kraken market unavailable')
@@ -680,7 +680,7 @@ def poly_source_category(tags):
         if label and label.casefold() not in ignored and not label.isdigit() and label not in topics:topics.append(label)
     return ' / '.join(topics[:3]) if topics else 'Unknown'
 
-@lru_cache(maxsize=1024)
+@lru_cache(maxsize=256)
 def poly_category_lookup(event_id,bucket):
     # Official lightweight tag endpoint, cached for ten minutes. Errors are not cached.
     standalone=event_id.startswith('m-')
@@ -1006,6 +1006,18 @@ def poly_discovery_page(q,config,cursor,now):
 
 _poly_discovery_lock=threading.Lock()
 
+def discovery_memory_delay():
+    try:
+        used=int(Path('/sys/fs/cgroup/memory.current').read_text())
+        limit=int(Path('/sys/fs/cgroup/memory.max').read_text())
+        if limit>0:
+            ratio=used/limit
+            if ratio>=0.85:return 2000
+            if ratio>=0.70:return 1000
+    except (OSError,ValueError):pass
+    return 650
+
+
 @app.get('/api/polymarket/discover')
 def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1,include_categories:bool=False):
     with _poly_discovery_lock:
@@ -1024,7 +1036,7 @@ def _discover_poly_page(q,filters,cursor,batch,include_categories):
         if isinstance(exc,ValueError) and str(exc) in ('Polymarket returned non-ascending end dates','Polymarket rejected end-date ordering','Polymarket rejected requested API ordering','Polymarket returned inconsistent API ordering','Repeated market cursor','Repeated search page'):detail=str(exc)
         raise HTTPException(502,detail)
     if include_categories:items=enrich_poly_categories(items)
-    return {'items':items if config.get('api_order') else discovery_sort(items,config),'next_cursor':next_cursor,'scanned':count,'pages':1,'page_error':None,'scan_unit':'contracts' if market_mode else 'events'}
+    return {'items':items if config.get('api_order') else discovery_sort(items,config),'next_cursor':next_cursor,'scanned':count,'pages':1,'page_error':None,'delay_ms':discovery_memory_delay(),'scan_unit':'contracts' if market_mode else 'events'}
 
 @app.get('/api/kraken/discover')
 def discover_kraken(q:str='',filters:str=''):
@@ -1055,7 +1067,7 @@ def safe_upstream_error(exc):
     response=getattr(exc,'response',None)
     return 'HTTP '+str(response.status_code) if response is not None else type(exc).__name__
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=4)
 def poly_market(token,slot):
     import json
     j=get('https://gamma-api.polymarket.com/markets',{'clob_token_ids':token,'limit':5})
@@ -1165,7 +1177,7 @@ def archive_state(token,condition):
         if key not in _poly_archives:
             _poly_archives[key]={'lock':threading.Lock(),'records':{},'cursor':None,'started':False,'done':False,'pages':0,'next_at':0,'latest_slot':-1,'error':False}
         _poly_archives.move_to_end(key)
-        while len(_poly_archives)>6:_poly_archives.popitem(last=False)
+        while len(_poly_archives)>3:_poly_archives.popitem(last=False)
         return _poly_archives[key]
 
 def next_cursor(payload):
