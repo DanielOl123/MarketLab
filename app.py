@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.57')
+app=FastAPI(title='MarketLab',version='0.9.58')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -571,7 +571,7 @@ def get_poly_event(event_id:str,filters:str='',grouped:bool=False):
 
 # Discovery snapshots are separate from live chart quotes.
 DISCOVERY_FIELDS={'polymarket':{'category','volume','liquidity','end','price','spread','change'},'kraken':{'category','volume','price','spread'},'ibkr':set()}
-DISCOVERY_SORT={'polymarket':{'volume','liquidity','end','price','spread','change','newest','name'},'kraken':{'volume','price','spread','name'},'ibkr':{'name'}}
+DISCOVERY_SORT={'polymarket':{'end_priority','volume','liquidity','end','price','spread','change','newest','name'},'kraken':{'volume','price','spread','name'},'ibkr':{'name'}}
 POLY_API_SORT={'end':'endDate','volume':'volume24hr','total':'volume','liquidity':'liquidity','start':'startDate','newest':'createdAt','slug':'slug'}
 def discovery_number(value):
     if isinstance(value,bool) or value is None or value=='':return None
@@ -623,6 +623,7 @@ def discovery_config(raw,source):
             if not isinstance(key,str) or key not in available or key in seen or direction not in ('asc','desc'):raise ValueError()
             seen.add(key);rules.append({'key':key,'direction':direction})
         if api_order and any(r['direction']!=rules[0]['direction'] for r in rules):raise ValueError()
+        if 'end_priority' in seen and (len(rules)!=1 or rules[0]['direction']!='asc'):raise ValueError()
         return {'filters':result,'sort':rules[0]['key'],'direction':rules[0]['direction'],'sorts':rules,'api_order':api_order}
     except (ValueError,TypeError,KeyError):raise HTTPException(400,'Invalid filter or sort settings')
 def discovery_categories(event,market):
@@ -767,6 +768,20 @@ def poly_discovery_prefilter(m,config,now,end):
     if 'end' in filters and not now<=end<=now+filters['end']*86400:return False
     return True
 
+def poly_end_priority(event,m,now,days):
+    # Only explicit source flags; no estimated match duration or invented end.
+    if m.get('acceptingOrders') is not True or m.get('closed') is not False:return None
+    end=discovery_time(poly_end_date(m))
+    ended=m.get('ended') is True or event.get('ended') is True
+    live=m.get('live') is True or event.get('live') is True
+    if ended:rank,label=0,'Pending Resolution'
+    elif end is not None and end<=now:rank,label=1,'Overdue'
+    elif live:rank,label=2,'Live'
+    elif end is not None and now<end<=now+days*86400:rank,label=3,'Upcoming / Deadline-based'
+    else:return None
+    # Rank dominates date; missing date sorts last within its group.
+    return rank*10**12+(end if end is not None else 10**12-1),label
+
 def poly_discovery_contracts(event,config,now=None,event_ranking=False):
     if now is None:now=time.time()
     contracts=poly_event_contracts(event)
@@ -792,13 +807,19 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
         volume=poly_discovery_volume(m)
         liquidity=discovery_number(m.get('liquidityNum',m.get('liquidity')))
         common={'category':discovery_categories(event,m),'volume':volume,'liquidity':liquidity,'end':discovery_time(poly_end_date(m)),'spread':spread,'change':abs(change)*100 if change is not None else None,'newest':discovery_time(m.get('createdAt'))}
+        priority=None
+        if config['sort']=='end_priority':
+            priority=poly_end_priority(event,m,now,config['filters'].get('end',1))
+            if priority is None:continue
+            common['end_priority']=priority[0]
         # Earliest-end ranking must not prioritize contracts whose scheduled end has passed.
         if config['sort']=='end' and config['direction']=='asc' and (common['end'] is None or common['end']<=now):continue
         snapshot={'volume24h':volume if volume is not None and volume>=0 else None,'spread_cents':common['spread'],'end_date':poly_end_date(m),'category':discovery_category_label(event,m)}
+        if priority is not None:snapshot['priority_label']=priority[1]
         positions=[]
         for pos in contract['positions']:
             metrics={**common,'price':pos['price']*100 if pos['price'] is not None else None}
-            if not metric_matches(metrics,config['filters'],now):continue
+            if not metric_matches(metrics,{k:v for k,v in config['filters'].items() if k!='end'} if priority is not None else config['filters'],now):continue
             values=discovery_sort_values(metrics,str(event.get('title') or pos['label']) if event_ranking else pos['label'],config)
             positions.append({**pos,'sort_value':values[0],'sort_values':values})
         if positions:
@@ -807,7 +828,7 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
     return result if config.get('api_order') else discovery_sort(result,config)
 
 def discovery_market_mode(q,config):
-    return not q.strip() and (config.get('api_order',False) or 'end' in config['filters'] or (config['sort']=='end' and config['direction']=='asc'))
+    return config['sort']!='end_priority' and not q.strip() and (config.get('api_order',False) or 'end' in config['filters'] or (config['sort']=='end' and config['direction']=='asc'))
 def market_discovery_cursor(cursor,now):
     import json
     if not cursor:return '',now,None
