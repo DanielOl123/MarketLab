@@ -520,3 +520,8 @@ print('END PRIORITY LIFECYCLE CHECK: passed')
 assert "document.addEventListener('click',e=>{if($('source').value==='polymarket')return;" in js
 assert "document.addEventListener('pointerdown',e=>{if(!e.target.closest('.market'))" not in js
 print('MOBILE SCROLL SEARCH RETENTION CHECK: passed')
+
+assert 'const gen=polyDetailId;' in js
+assert "$('polyBack').onclick=()=>{closePolyPositions();$('results').hidden=!$('results').childElementCount}" in js
+assert 'root.hidden=!ordered.length||' in js
+print('DISCOVERY MARKET NAVIGATION RETENTION CHECK: passed')
