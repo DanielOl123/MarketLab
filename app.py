@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.64')
+app=FastAPI(title='MarketLab',version='0.9.65')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -784,6 +784,18 @@ def poly_end_priority(event,m,now,days):
 
 def poly_discovery_contracts(event,config,now=None,event_ranking=False):
     if now is None:now=time.time()
+    # Reject only markets that cannot pass the same downstream numeric filters.
+    if event_ranking:
+        filters=config['filters']
+        candidates=[]
+        for m in event.get('markets') or []:
+            if not isinstance(m,dict) or not poly_tradeable(m):continue
+            checks={'volume':poly_discovery_volume(m),'spread':poly_discovery_spread(m),'liquidity':discovery_number(m.get('liquidityNum',m.get('liquidity')))}
+            if any(k in filters and (v is None or (v>filters[k] if k=='spread' else v<filters[k])) for k,v in checks.items()):continue
+            if config['sort']=='end_priority' and poly_end_priority(event,m,now,filters.get('end',1)) is None:continue
+            candidates.append(m)
+        if not candidates:return []
+        event={**event,'markets':candidates}
     contracts=poly_event_contracts(event)
     raw={str(m.get('id') or m.get('conditionId') or (m.get('clobTokenIds') or [''])[0]):m for m in event.get('markets') or [] if isinstance(m,dict)}
     # Match the normalized market by ID, condition or token when IDs are absent.
@@ -1026,7 +1038,7 @@ def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1,include_cate
 def _discover_poly_page(q,filters,cursor,batch,include_categories):
     config=discovery_config(filters,'polymarket')
     if len(q)>100 or len(cursor)>8000 or batch!=1:raise HTTPException(400,'Only one discovery page per request is supported')
-    now=time.time();market_mode=discovery_market_mode(q,config)
+    started=time.perf_counter();now=time.time();market_mode=discovery_market_mode(q,config)
     try:
         items,next_cursor,count=poly_discovery_page(q,config,cursor,now)
         if next_cursor and next_cursor==cursor:raise ValueError('Repeated search page')
@@ -1035,7 +1047,10 @@ def _discover_poly_page(q,filters,cursor,batch,include_categories):
         detail='Polymarket discovery page unavailable'
         if isinstance(exc,ValueError) and str(exc) in ('Polymarket returned non-ascending end dates','Polymarket rejected end-date ordering','Polymarket rejected requested API ordering','Polymarket returned inconsistent API ordering','Repeated market cursor','Repeated search page'):detail=str(exc)
         raise HTTPException(502,detail)
+    scan_ms=round((time.perf_counter()-started)*1000)
     if include_categories:items=enrich_poly_categories(items)
+    category_ms=round((time.perf_counter()-started)*1000)-scan_ms
+    log.info('DISCOVERY TIMING scan_ms=%s category_ms=%s scanned=%s matches=%s',scan_ms,category_ms,count,len(items))
     return {'items':items if config.get('api_order') else discovery_sort(items,config),'next_cursor':next_cursor,'scanned':count,'pages':1,'page_error':None,'delay_ms':discovery_memory_delay(),'scan_unit':'contracts' if market_mode else 'events'}
 
 @app.get('/api/kraken/discover')
