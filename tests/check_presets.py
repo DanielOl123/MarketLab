@@ -455,8 +455,8 @@ with patch('app.get',side_effect=[main_game,more_game]),patch('app.time.time',re
 assert 'function discoveryEventKey(event)' in js and 'found.set(key,mergeDiscoveryEvent' in js and "grouped:'true'" in js
 print('MORE MARKETS EXACT EVENT GROUPING, SIBLING LOOKUP AND OUTCOME DEDUPLICATION CHECK: passed')
 
-assert "const verifiedPolySorts=['end','volume','liquidity']" in js
-print('PERSIST THREE SORT OPTIONS CHECK: passed')
+assert "const verifiedPolySorts=['end','volume','liquidity','end_priority']" in js
+print('PERSIST FOUR SORT OPTIONS CHECK: passed')
 
 # Source category is visible in discovery and contract metadata without changing filters.
 from app import discovery_category_label,CATEGORY_ALIASES
@@ -502,3 +502,17 @@ with patch('app.get',side_effect=lambda url,params=None: {'markets':[market1,mar
 poly_category_lookup.cache_clear()
 assert "include_categories:'true'" in js
 print('SOURCE TAG ENRICHMENT AND UNCHANGED NATIVE END ORDER CHECK: passed')
+
+# Separate lifecycle sort, preserving native End behavior.
+from app import poly_end_priority
+base={'closed':False,'acceptingOrders':True,'endDate':'2026-12-17T08:00:00Z'}
+from app import discovery_time
+now=discovery_time('2026-12-17T00:00:00Z')
+priorities=[poly_end_priority({'ended':True},base,now,1),poly_end_priority({},dict(base,endDate='2026-12-16T08:00:00Z'),now,1),poly_end_priority({'live':True},base,now,1),poly_end_priority({},base,now,1)]
+assert [p[1] for p in priorities]==['Pending Resolution','Overdue','Live','Upcoming / Deadline-based']
+assert [p[0] for p in priorities]==sorted(p[0] for p in priorities)
+assert poly_end_priority({},dict(base,acceptingOrders=False),now,1) is None
+assert poly_end_priority({},dict(base,endDate='2026-12-20T08:00:00Z'),now,1) is None
+cfg=discovery_config(json.dumps({'sort':'end_priority','direction':'asc','filters':{'end':1}}),'polymarket')
+assert not discovery_market_mode('',cfg)
+print('END PRIORITY LIFECYCLE CHECK: passed')
