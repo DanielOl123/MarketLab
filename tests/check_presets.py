@@ -516,3 +516,7 @@ assert poly_end_priority({},dict(base,endDate='2026-12-20T08:00:00Z'),now,1) is 
 cfg=discovery_config(json.dumps({'sort':'end_priority','direction':'asc','filters':{'end':1}}),'polymarket')
 assert not discovery_market_mode('',cfg)
 print('END PRIORITY LIFECYCLE CHECK: passed')
+
+assert "document.addEventListener('click',e=>{if($('source').value==='polymarket')return;" in js
+assert "document.addEventListener('pointerdown',e=>{if(!e.target.closest('.market'))" not in js
+print('MOBILE SCROLL SEARCH RETENTION CHECK: passed')
