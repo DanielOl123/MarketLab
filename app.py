@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.62')
+app=FastAPI(title='MarketLab',version='0.9.63')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -680,7 +680,7 @@ def poly_source_category(tags):
         if label and label.casefold() not in ignored and not label.isdigit() and label not in topics:topics.append(label)
     return ' / '.join(topics[:3]) if topics else 'Unknown'
 
-@lru_cache(maxsize=8192)
+@lru_cache(maxsize=1024)
 def poly_category_lookup(event_id,bucket):
     # Official lightweight tag endpoint, cached for ten minutes. Errors are not cached.
     standalone=event_id.startswith('m-')
@@ -714,7 +714,7 @@ def enrich_poly_categories(items):
         return result
     if not items:return items
     # Executor.map preserves original API ordering. Only displayed matches are enriched.
-    with ThreadPoolExecutor(max_workers=min(8,len(items))) as pool:
+    with ThreadPoolExecutor(max_workers=min(2,len(items))) as pool:
         return list(pool.map(enrich,items))
 
 def metric_matches(metrics,filters,now):
@@ -1004,8 +1004,14 @@ def poly_discovery_page(q,config,cursor,now):
         result.append({**summary,'match_count':sum(len(c['positions']) for c in contracts),'sort_value':representative['sort_value'],'sort_values':representative['sort_values'],'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']})
     return result,next_cursor,len(events)
 
+_poly_discovery_lock=threading.Lock()
+
 @app.get('/api/polymarket/discover')
 def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1,include_categories:bool=False):
+    with _poly_discovery_lock:
+        return _discover_poly_page(q,filters,cursor,batch,include_categories)
+
+def _discover_poly_page(q,filters,cursor,batch,include_categories):
     config=discovery_config(filters,'polymarket')
     if len(q)>100 or len(cursor)>8000 or batch!=1:raise HTTPException(400,'Only one discovery page per request is supported')
     now=time.time();market_mode=discovery_market_mode(q,config)
@@ -1049,7 +1055,7 @@ def safe_upstream_error(exc):
     response=getattr(exc,'response',None)
     return 'HTTP '+str(response.status_code) if response is not None else type(exc).__name__
 
-@lru_cache(maxsize=128)
+@lru_cache(maxsize=16)
 def poly_market(token,slot):
     import json
     j=get('https://gamma-api.polymarket.com/markets',{'clob_token_ids':token,'limit':5})
@@ -1204,7 +1210,7 @@ def recent_poly_trades(token,condition,slot):
             for k in remove:del state['records'][k]
         return archive_snapshot(state)
 
-@lru_cache(maxsize=32)
+@lru_cache(maxsize=4)
 def poly_history(token,fidelity,condition,slot):
     now=int(time.time())
     bucket_seconds=max(60,min(86400,fidelity*60))
