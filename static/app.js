@@ -152,14 +152,14 @@ const discoveryDefs={
  kraken:{category:['Category','category',['All','USDC','USD','EUR','Other'],'USDC'],volume:['Volume 24h','number','Minimum (USDC)',10000],price:['Price','range','Price (USDC)',[0,100000]],spread:['Spread','number','Maximum (%)',1]},
  ibkr:{}
 };
-const polySortLabels={end:'End',end_priority:'End Priority',volume:'Volume 24h',liquidity:'Liquidity'};
+const polySortLabels={end_priority:'End Priority',volume:'Volume 24h',liquidity:'Liquidity'};
 // Keep previously verified native Volume/Liquidity visible when a build sample has tied values; runtime API ordering checks still apply.
-const verifiedPolySorts=['end','volume','liquidity','end_priority'];
+const verifiedPolySorts=['end_priority','volume','liquidity'];
 const verifiedPolyCombos=verifiedPolySorts.map(k=>[k]);
 function allowedPolyOrder(keys){return verifiedPolyCombos.some(c=>c.length===keys.length&&c.every((k,i)=>k===keys[i]))}
 const discoverySorts={polymarket:Object.fromEntries(Object.entries(polySortLabels).filter(([k])=>verifiedPolySorts.includes(k))),kraken:{volume:'Volume 24h',price:'Price',spread:'Spread',name:'Name'},ibkr:{name:'Name'}};
 let discoverySource='kraken',discoveryState={filters:{},sort:'volume',direction:'desc'},discoveryRunning=false,discoveryController=null;
-function defaultDiscovery(s){const sort=s==='polymarket'?(Object.hasOwn(discoverySorts[s],'end')?'end':Object.keys(discoverySorts[s])[0]||'end'):s==='ibkr'?'name':'volume';const direction=s==='polymarket'?'asc':'desc';return {filters:s==='polymarket'?{end:2}:{},sort,direction,sorts:[{key:sort,direction}]}}
+function defaultDiscovery(s){const sort=s==='polymarket'?'end_priority':s==='ibkr'?'name':'volume';const direction=s==='polymarket'?'asc':'desc';return {filters:s==='polymarket'?{end:2}:{},sort,direction,sorts:[{key:sort,direction}]}}
 function syncDiscoverySort(){const first=discoveryState.sorts[0];if(first.key==='end_priority')first.direction='asc';discoveryState.sort=first.key;discoveryState.direction=first.direction;if(discoverySource==='polymarket')for(const rule of discoveryState.sorts)rule.direction=first.direction}
 function normalizeDiscoverySorts(saved,s){const available=discoverySorts[s],seen=new Set(),rules=[];const input=Array.isArray(saved?.sorts)?saved.sorts:[{key:saved?.sort,direction:saved?.direction}];for(const rule of input){if(!rule||!Object.hasOwn(available,rule.key)||seen.has(rule.key)||!['asc','desc'].includes(rule.direction))continue;rules.push({key:rule.key,direction:rule.direction});seen.add(rule.key)}if(s==='polymarket'){while(rules.length&&!allowedPolyOrder(rules.map(r=>r.key)))rules.pop()}return rules.length?rules:defaultDiscovery(s).sorts}
 function loadDiscoverySettings(s){discoverySource=s;const current=rawRead('discovery-v2-'+s,null),saved=current||rawRead('discovery-v1-'+s,null),d=defaultDiscovery(s);if(saved&&typeof saved==='object'){if(current)d.filters={};for(const k of Object.keys(discoveryDefs[s]))if(Object.hasOwn(saved.filters||{},k))d.filters[k]=saved.filters[k];d.sorts=normalizeDiscoverySorts(saved,s)}if(s==='polymarket'&&!rawRead('discovery-end48-migrated',false)){if(d.filters.end===3||d.filters.end==='3')d.filters.end=2;rawStore('discovery-end48-migrated',true)}discoveryState=d;syncDiscoverySort();rawStore('discovery-v2-'+s,d);stopDiscoveryUI();$('filtersPanel').hidden=true;$('sortPanel').hidden=true;$('filtersToggle').setAttribute('aria-expanded','false');$('sortToggle').setAttribute('aria-expanded','false');renderDiscoverySettings()}
