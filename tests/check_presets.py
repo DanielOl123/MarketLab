@@ -455,8 +455,8 @@ with patch('app.get',side_effect=[main_game,more_game]),patch('app.time.time',re
 assert 'function discoveryEventKey(event)' in js and 'found.set(key,mergeDiscoveryEvent' in js and "grouped:'true'" in js
 print('MORE MARKETS EXACT EVENT GROUPING, SIBLING LOOKUP AND OUTCOME DEDUPLICATION CHECK: passed')
 
-assert "const verifiedPolySorts=['end','volume','liquidity','end_priority']" in js
-print('PERSIST FOUR SORT OPTIONS CHECK: passed')
+assert "const verifiedPolySorts=['end_priority','volume','liquidity']" in js
+print('PERSIST THREE SORT OPTIONS CHECK: passed')
 
 # Source category is visible in discovery and contract metadata without changing filters.
 from app import discovery_category_label,CATEGORY_ALIASES
@@ -525,3 +525,7 @@ assert 'const gen=polyDetailId;' in js
 assert "$('polyBack').onclick=()=>{closePolyPositions();$('results').hidden=!$('results').childElementCount}" in js
 assert 'root.hidden=!ordered.length||' in js
 print('DISCOVERY MARKET NAVIGATION RETENTION CHECK: passed')
+
+assert "const polySortLabels={end_priority:" in js
+assert "const sort=s==='polymarket'?'end_priority'" in js
+print('END PRIORITY DEFAULT AND LEGACY END UI REMOVAL CHECK: passed')
