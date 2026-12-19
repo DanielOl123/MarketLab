@@ -509,7 +509,7 @@ base={'closed':False,'acceptingOrders':True,'endDate':'2026-12-17T08:00:00Z'}
 from app import discovery_time
 now=discovery_time('2026-12-17T00:00:00Z')
 priorities=[poly_end_priority({'ended':True},base,now,1),poly_end_priority({'live':True},dict(base,endDate='2026-12-16T08:00:00Z'),now,1),poly_end_priority({},dict(base,endDate='2026-12-16T08:00:00Z'),now,1),poly_end_priority({},base,now,1)]
-assert [p[1] for p in priorities]==['Resolution','Live','Overdue','Upcoming']
+assert [p[1] for p in priorities]==['Awaiting Resolution','Live','Overdue','Upcoming']
 assert [p[0] for p in priorities]==sorted(p[0] for p in priorities)
 assert poly_end_priority({},dict(base,acceptingOrders=False),now,1) is None
 assert poly_end_priority({},dict(base,endDate='2026-12-20T08:00:00Z'),now,1) is None
@@ -542,7 +542,7 @@ print('MATCHED OUTCOME SNAPSHOT CHECK: passed')
 
 assert poly_end_priority({},dict(base,umaResolutionStatus='disputed'),now,1) is None
 assert poly_end_priority({},dict(base,umaResolutionStatus='resolved'),now,1) is None
-assert poly_end_priority({'ended':True},base,now,1)[1]=='Resolution'
+assert poly_end_priority({'ended':True},base,now,1)[1]=='Awaiting Resolution'
 
 assert poly_end_priority({},dict(base,umaResolutionStatus='proposed'),now,1) is None
 assert poly_end_priority({'live':True},dict(base,endDate='2026-12-20T08:00:00Z'),now,1) is None
