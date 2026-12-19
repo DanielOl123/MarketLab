@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.68')
+app=FastAPI(title='MarketLab',version='0.9.69')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -769,21 +769,19 @@ def poly_discovery_prefilter(m,config,now,end):
     return True
 
 def poly_end_priority(event,m,now,days):
-    # Only explicit source flags; no estimated match duration or invented end.
     if m.get('acceptingOrders') is not True or m.get('closed') is not False:return None
     end=discovery_time(poly_end_date(m))
+    if end is None or abs(end-now)>days*86400:return None
     uma=str(m.get('umaResolutionStatus') or '').strip().lower()
     resolution=str(m.get('resolutionStatus') or '').strip().lower()
-    if uma in ('resolved','settled') or resolution=='resolved':return None
-    pending=uma in ('proposed','disputed')
+    if uma in ('proposed','disputed','resolved','settled') or resolution=='resolved':return None
+    ended=m.get('ended') is True or event.get('ended') is True
     live=m.get('live') is True or event.get('live') is True
-    if pending:rank,label=0,'Pending Resolution'
+    if ended:rank,label=0,'Resolution'
     elif live:rank,label=1,'Live'
-    elif end is not None and end<=now:rank,label=2,'Overdue'
-    elif end is not None and now<end<=now+days*86400:rank,label=3,'Upcoming / Deadline-based'
-    else:return None
-    # Rank dominates date; missing date sorts last within its group.
-    return rank*10**12+(end if end is not None else 10**12-1),label
+    elif end<=now:rank,label=2,'Overdue'
+    else:rank,label=3,'Upcoming'
+    return rank*10**12+end,label
 
 def poly_discovery_contracts(event,config,now=None,event_ranking=False):
     if now is None:now=time.time()
