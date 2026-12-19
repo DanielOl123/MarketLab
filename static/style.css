@@ -59,3 +59,5 @@
 #resultSort label:last-child{display:flex;align-items:center;gap:6px;white-space:nowrap;height:36px;margin:0}
 #resultSort input[type=checkbox]{display:inline-block;width:16px;height:16px;margin:0;flex:none}
 @media(max-width:360px){#resultSort{grid-template-columns:minmax(0,1fr) 56px; }#resultSort label:last-child{grid-column:1/-1;height:auto}}
+
+.discovery-event-card{border:1px solid var(--border,#303b49);border-radius:8px;padding:8px 10px;margin-bottom:5px;background:var(--panel,#131b24)}.results .discovery-event-card>button{width:100%;border:0;background:transparent;padding:0;text-align:left}.discovery-event-card .market-link,.position-card .market-link{margin:4px 0 0;font-size:12px;color:var(--accent);text-decoration:none}.market-link:hover{text-decoration:underline}
