@@ -532,3 +532,10 @@ print('END PRIORITY DEFAULT AND LEGACY END UI REMOVAL CHECK: passed')
 
 assert 'payload=discoveryPayload();if(q)payload=JSON.stringify' in js
 assert "eventPayload=payload" in js
+
+# Discovery snapshots must preserve exactly the matched outcomes.
+from app import merge_discovery_contracts
+snap=merge_discovery_contracts([{'market_id':'1','positions':[{'id':'111'}]}],[{'market_id':'1','positions':[{'id':'112'}]}])
+assert len(snap)==1 and [p['id'] for p in snap[0]['positions']]==['111','112']
+assert 'if(Array.isArray(event.contracts))' in js and 'Search snapshot' in js
+print('MATCHED OUTCOME SNAPSHOT CHECK: passed')
