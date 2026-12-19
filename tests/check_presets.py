@@ -399,7 +399,7 @@ with patch('app.get',return_value={'markets':[dict(same_high,volumeNum=40000),di
 try:discovery_config(json.dumps({'api_order':True,'sorts':[{'key':'end','direction':'asc'},{'key':'volume','direction':'desc'}]}),'polymarket')
 except Exception as exc:assert exc.status_code==400
 else:raise AssertionError('Mixed direction accepted')
-assert 'ordered=config.api_order?items:sortDiscovery(items,config)' in js
+assert 'ordered=sortFoundResults(config.api_order?items:sortDiscovery(items,config))' in js
 assert 'const representative=config.api_order?old:' in js
 assert 'api_order:discoverySource' in js and 'apiSortDirection' in html
 print('UPSTREAM-ONLY MULTI-FIELD SORT AND API ORDER PRESERVATION CHECK: passed')
@@ -547,3 +547,5 @@ assert poly_end_priority({'ended':True},base,now,1)[1]=='Awaiting Resolution'
 assert poly_end_priority({},dict(base,umaResolutionStatus='proposed'),now,1) is None
 assert poly_end_priority({'live':True},dict(base,endDate='2026-12-20T08:00:00Z'),now,1) is None
 assert poly_end_priority({'ended':True},dict(base,endDate='2026-12-10T08:00:00Z'),now,1) is None
+
+assert 'function sortFoundResults(items)' in js and 'resultGroupPriority' in html
