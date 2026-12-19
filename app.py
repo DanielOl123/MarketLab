@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.66')
+app=FastAPI(title='MarketLab',version='0.9.67')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -848,12 +848,23 @@ def market_discovery_cursor(cursor,now):
     after=state['after'];since=discovery_number(state['since']);last=discovery_number(state['last'])
     if not isinstance(after,str) or not after or since is None or since>now+60 or (last is not None and last<since):raise ValueError('Invalid market cursor')
     return after,since,last
+def merge_discovery_contracts(*groups):
+    merged={}
+    for group in groups:
+        for c in group:
+            key=c['market_id']
+            old=merged.get(key, {})
+            positions={p['id']:p for p in old.get('positions',[])}
+            positions.update({p['id']:p for p in c['positions']})
+            merged[key]={**c,'positions':list(positions.values())}
+    return list(merged.values())
+
 def merge_market_discovery(old,new,config):
     if old is None:return new
     # The representative is the best single matching contract under all requested priorities.
     representative=old if config.get('api_order') else discovery_sort([old,new],config)[0]
     ids=sorted(set(old['matched_position_ids'])|set(new['matched_position_ids']))
-    return {**representative,'matched_position_ids':ids,'match_count':len(ids)}
+    return {**representative,'matched_position_ids':ids,'match_count':len(ids),'contracts':merge_discovery_contracts(old.get('contracts',[]),new.get('contracts',[]))}
 def poly_market_discovery_page(config,cursor,now):
     import json
     after,since,last=market_discovery_cursor(cursor,now)
@@ -895,7 +906,7 @@ def poly_market_discovery_page(config,cursor,now):
             if not contracts:continue
             representative=contracts[0]
             ids=sorted({v['id'] for c in contracts for v in c['positions']})
-            item={**summary,'match_count':len(ids),'matched_position_ids':ids,'sort_value':representative['sort_value'],'sort_values':representative['sort_values'],'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']}
+            item={**summary,'match_count':len(ids),'matched_position_ids':ids,'contracts':contracts,'sort_value':representative['sort_value'],'sort_values':representative['sort_values'],'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']}
             eid=summary['event_id'];result[eid]=merge_market_discovery(result.get(eid),item,config)
     next_cursor=json.dumps({'after':next_after,'since':since,'last':last},separators=(',',':')) if next_after and not past_cutoff else None
     return list(result.values()),next_cursor,len(markets)
@@ -964,7 +975,7 @@ def poly_api_discovery_page(q,config,cursor,now):
             contracts=poly_discovery_contracts({**e,'title':summary['label'],'markets':[m]},config,since,event_ranking=True)
             if not contracts:continue
             representative=contracts[0];ids=list(dict.fromkeys(v['id'] for c in contracts for v in c['positions']))
-            item={**summary,'match_count':len(ids),'matched_position_ids':ids,'sort_value':vector[0],'sort_values':vector,'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']}
+            item={**summary,'match_count':len(ids),'matched_position_ids':ids,'contracts':contracts,'sort_value':vector[0],'sort_values':vector,'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']}
             eid=summary['event_id'];result[eid]=merge_market_discovery(result.get(eid),item,config)
     next_cursor=json.dumps({'after':next_after,'since':since,'last':last,'order':order,'asc':asc},separators=(',',':')) if next_after and not past_cutoff else None
     return list(result.values()),next_cursor,len(markets)
@@ -1012,7 +1023,7 @@ def poly_discovery_page(q,config,cursor,now):
         contracts=poly_discovery_contracts(event,config,now,event_ranking=True)
         if not contracts:continue
         representative=contracts[0]
-        result.append({**summary,'match_count':sum(len(c['positions']) for c in contracts),'sort_value':representative['sort_value'],'sort_values':representative['sort_values'],'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']})
+        result.append({**summary,'match_count':len({p['id'] for c in contracts for p in c['positions']}),'matched_position_ids':list(dict.fromkeys(p['id'] for c in contracts for p in c['positions'])),'contracts':contracts,'sort_value':representative['sort_value'],'sort_values':representative['sort_values'],'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']})
     return result,next_cursor,len(events)
 
 _poly_discovery_lock=threading.Lock()
