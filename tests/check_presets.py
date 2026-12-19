@@ -257,7 +257,7 @@ with patch('app.get',return_value={'events':[dated],'next_cursor':None}),patch('
     assert matched['sort_value']==dated_results[0]['sort_value']
 with patch('app.get',return_value=dated),patch('app.time.time',return_value=fixed_now):
     assert [c['question'] for c in get_poly_event('123',end_cfg)['contracts']]==['Nearest','Later']
-assert 'discoveryMetricsLine(event.discovery_metrics)' in js and 'discoveryMetricsLine(m.discovery_metrics)' in js
+assert 'discoveryMetricsLine(event.discovery_metrics,' in js and 'discoveryMetricsLine(m.discovery_metrics,' in js
 print('FUTURE END SORT AND MATCHED CONTRACT METRICS CHECK: passed')
 
 # Every request reads exactly one upstream page. Opaque cursor continues on the next request.
