@@ -471,7 +471,7 @@ for category,event in zip(categories,pending):
 assert discovery_category_label({'tags':[{'slug':'politics'},{'label':'Crypto'}]})=='Politics / Crypto'
 assert discovery_category_label({}, {'category':'technology'})=='Technology'
 assert discovery_category_label({})=='Unknown'
-assert "Category: "+"" in js
+assert "metrics.category||'Unknown'" in js and "'Category: '" not in js
 print('SOURCE CATEGORY LABEL IN EVENT AND MARKET DISCOVERY CHECK: passed')
 
 # Rollback: original market API endDate sorting ignores event lifecycle and sports durations.
