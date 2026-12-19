@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.65')
+app=FastAPI(title='MarketLab',version='0.9.66')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -990,8 +990,7 @@ def poly_named_discovery_page(q,cursor):
     return result,next_cursor,len(events)
 
 def poly_discovery_page(q,config,cursor,now):
-    if config.get('api_order'):
-        if q.strip():return poly_named_discovery_page(q,cursor)
+    if config.get('api_order') and not q.strip():
         return poly_api_discovery_page(q,config,cursor,now)
     if discovery_market_mode(q,config):return poly_market_discovery_page(config,cursor,now)
     if q.strip():
