@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.67')
+app=FastAPI(title='MarketLab',version='0.9.68')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -772,11 +772,14 @@ def poly_end_priority(event,m,now,days):
     # Only explicit source flags; no estimated match duration or invented end.
     if m.get('acceptingOrders') is not True or m.get('closed') is not False:return None
     end=discovery_time(poly_end_date(m))
-    ended=m.get('ended') is True or event.get('ended') is True
+    uma=str(m.get('umaResolutionStatus') or '').strip().lower()
+    resolution=str(m.get('resolutionStatus') or '').strip().lower()
+    if uma in ('resolved','settled') or resolution=='resolved':return None
+    pending=uma in ('proposed','disputed')
     live=m.get('live') is True or event.get('live') is True
-    if ended:rank,label=0,'Pending Resolution'
-    elif end is not None and end<=now:rank,label=1,'Overdue'
-    elif live:rank,label=2,'Live'
+    if pending:rank,label=0,'Pending Resolution'
+    elif live:rank,label=1,'Live'
+    elif end is not None and end<=now:rank,label=2,'Overdue'
     elif end is not None and now<end<=now+days*86400:rank,label=3,'Upcoming / Deadline-based'
     else:return None
     # Rank dominates date; missing date sorts last within its group.
