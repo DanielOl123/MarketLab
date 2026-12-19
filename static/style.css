@@ -51,3 +51,11 @@
 .multi-sort-panel{grid-template-columns:1fr;min-width:0}.sort-rows{display:grid;gap:8px}.sort-row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;align-items:end;gap:6px;min-width:0}.sort-row select{width:100%;margin-top:4px;min-width:0}.sort-row-actions,.sort-actions{display:flex;gap:4px;flex-wrap:wrap;align-items:center}.sort-row-actions button{padding:5px 8px;min-width:30px}.sort-row-actions button:disabled{opacity:.35}.sort-actions{justify-content:space-between}@media(max-width:560px){.sort-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.sort-row-actions{grid-column:1/-1;justify-content:flex-end}}
 
 .sort-row.api-sort-row{grid-template-columns:minmax(0,1fr) auto}.sort-row.api-sort-row .sort-row-actions{grid-column:auto;justify-content:flex-end}#apiSortDirection select{width:100%;margin-top:4px}
+
+/* Align result sorting controls on mobile and desktop. */
+#resultSort{display:grid;grid-template-columns:minmax(0,1fr) 64px auto;align-items:end;gap:8px;margin-bottom:10px}
+#resultSort label:first-child{min-width:0}
+#resultSort select{height:36px;width:100%;min-width:0;box-sizing:border-box}
+#resultSort label:last-child{display:flex;align-items:center;gap:6px;white-space:nowrap;height:36px;margin:0}
+#resultSort input[type=checkbox]{display:inline-block;width:16px;height:16px;margin:0;flex:none}
+@media(max-width:360px){#resultSort{grid-template-columns:minmax(0,1fr) 56px; }#resultSort label:last-child{grid-column:1/-1;height:auto}}
