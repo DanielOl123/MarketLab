@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.69')
+app=FastAPI(title='MarketLab',version='0.9.70')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -777,7 +777,7 @@ def poly_end_priority(event,m,now,days):
     if uma in ('proposed','disputed','resolved','settled') or resolution=='resolved':return None
     ended=m.get('ended') is True or event.get('ended') is True
     live=m.get('live') is True or event.get('live') is True
-    if ended:rank,label=0,'Resolution'
+    if ended:rank,label=0,'Awaiting Resolution'
     elif live:rank,label=1,'Live'
     elif end<=now:rank,label=2,'Overdue'
     else:rank,label=3,'Upcoming'
