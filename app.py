@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.70')
+app=FastAPI(title='MarketLab',version='0.9.71')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -827,7 +827,7 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
             common['end_priority']=priority[0]
         # Earliest-end ranking must not prioritize contracts whose scheduled end has passed.
         if config['sort']=='end' and config['direction']=='asc' and (common['end'] is None or common['end']<=now):continue
-        snapshot={'volume24h':volume if volume is not None and volume>=0 else None,'spread_cents':common['spread'],'end_date':poly_end_date(m),'category':discovery_category_label(event,m)}
+        snapshot={'liquidity':liquidity,'change':common['change'],'volume24h':volume if volume is not None and volume>=0 else None,'spread_cents':common['spread'],'end_date':poly_end_date(m),'category':discovery_category_label(event,m)}
         if priority is not None:snapshot['priority_label']=priority[1]
         positions=[]
         for pos in contract['positions']:
