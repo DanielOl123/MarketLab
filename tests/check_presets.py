@@ -425,7 +425,7 @@ with patch('app.get',side_effect=[{'events':[wrong_title,closed_named],'paginati
     assert [e['event_id'] for e in second['items']]==['901'] and second['items'][0]['match_count']==2 and second['next_cursor'] is None
     assert all(c.args[0].endswith('/public-search') and c.args[1]['q']=='EXAMPLE high' and 'end_date_max' not in c.args[1] for c in upstream.call_args_list)
 assert 'Find an event' in html and "s==='polymarket'?'Find an event':'Find a market'" in js
-assert "if(s==='polymarket')return searchPolyDiscovery(q,gen)" in js and "eventPayload=q?'':payload" in js
+assert "if(s==='polymarket')return searchPolyDiscovery(q,gen)" in js and "eventPayload=payload" in js
 print('EXPLICIT EVENT TITLE SEARCH AND EMPTY GENERAL DISCOVERY CHECK: passed')
 
 # Exact slug grouping and sibling outcome deduplication.
@@ -529,3 +529,6 @@ print('DISCOVERY MARKET NAVIGATION RETENTION CHECK: passed')
 assert "const polySortLabels={end_priority:" in js
 assert "const sort=s==='polymarket'?'end_priority'" in js
 print('END PRIORITY DEFAULT AND LEGACY END UI REMOVAL CHECK: passed')
+
+assert 'payload=discoveryPayload();if(q)payload=JSON.stringify' in js
+assert "eventPayload=payload" in js
