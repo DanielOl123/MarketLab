@@ -508,8 +508,8 @@ from app import poly_end_priority
 base={'closed':False,'acceptingOrders':True,'endDate':'2026-12-17T08:00:00Z'}
 from app import discovery_time
 now=discovery_time('2026-12-17T00:00:00Z')
-priorities=[poly_end_priority({'ended':True},base,now,1),poly_end_priority({},dict(base,endDate='2026-12-16T08:00:00Z'),now,1),poly_end_priority({'live':True},base,now,1),poly_end_priority({},base,now,1)]
-assert [p[1] for p in priorities]==['Pending Resolution','Overdue','Live','Upcoming / Deadline-based']
+priorities=[poly_end_priority({},dict(base,umaResolutionStatus='proposed'),now,1),poly_end_priority({'live':True},dict(base,endDate='2026-12-16T08:00:00Z'),now,1),poly_end_priority({},dict(base,endDate='2026-12-16T08:00:00Z'),now,1),poly_end_priority({},base,now,1)]
+assert [p[1] for p in priorities]==['Pending Resolution','Live','Overdue','Upcoming / Deadline-based']
 assert [p[0] for p in priorities]==sorted(p[0] for p in priorities)
 assert poly_end_priority({},dict(base,acceptingOrders=False),now,1) is None
 assert poly_end_priority({},dict(base,endDate='2026-12-20T08:00:00Z'),now,1) is None
@@ -539,3 +539,7 @@ snap=merge_discovery_contracts([{'market_id':'1','positions':[{'id':'111'}]}],[{
 assert len(snap)==1 and [p['id'] for p in snap[0]['positions']]==['111','112']
 assert 'if(Array.isArray(event.contracts))' in js and 'Search snapshot' in js
 print('MATCHED OUTCOME SNAPSHOT CHECK: passed')
+
+assert poly_end_priority({},dict(base,umaResolutionStatus='disputed'),now,1)[1]=='Pending Resolution'
+assert poly_end_priority({},dict(base,umaResolutionStatus='resolved'),now,1) is None
+assert poly_end_priority({'ended':True},base,now,1)[1]=='Upcoming / Deadline-based'
