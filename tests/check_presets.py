@@ -568,3 +568,8 @@ assert _SHARED_FIELDS.fullmatch('ml6-c123-profile-v1-polymarket-customPresets')
 assert not _SHARED_FIELDS.fullmatch('ml4-password')
 assert 'await loadShared();' in js and 'sharedWrite(prefix+k,v)' in js
 print('SHARED UI SETTINGS CHECK: passed')
+
+assert 'wss://sports-api.polymarket.com/ws' in js
+assert "if(label==='Live')return sportsProgress" in js
+assert "ws.send('pong')" in js
+print('SPORTS LIVE FEED CHECK: passed')
