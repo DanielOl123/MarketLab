@@ -218,7 +218,11 @@ let resultSortContext=null;
 function resultPriority(e){const n=['Awaiting Resolution','Live','Overdue','Upcoming'].indexOf(e.discovery_metrics?.priority_label);return n<0?null:n}
 function resultMetric(e,key,dir){const m=e.discovery_metrics||{};if(key==='priority')return resultPriority(e);if(key==='end'){const t=Date.parse(m.end_date);return Number.isFinite(t)?t:null}if(key==='price'){const prices=(e.contracts||[]).flatMap(c=>c.positions.map(p=>p.price)).filter(Number.isFinite);return prices.length?(dir==='asc'?Math.min(...prices):Math.max(...prices)):null}return Number.isFinite(m[key])?m[key]:null}
 function sortFoundResults(items){const key=$('resultSortKey').value,dir=$('resultSortDir').value,group=$('resultGroupPriority').checked;const cmp=(x,y,d)=>x==null?(y==null?0:1):y==null?-1:(x-y)*(d==='asc'?1:-1);return items.slice().sort((a,b)=>(group?cmp(resultPriority(a),resultPriority(b),'asc'):0)||(key==='original'?0:cmp(resultMetric(a,key,dir),resultMetric(b,key,dir),dir)))}
-for(const id of ['resultSortKey','resultSortDir','resultGroupPriority'])$(id).addEventListener('change',()=>{if(resultSortContext&&resultSortContext.gen===searchId)showDiscoveryEvents(...resultSortContext.args)});
+const savedResultSort=rawRead('resultSortPreferences',{})||{};
+if(Array.from($('resultSortKey').options).some(o=>o.value===savedResultSort.key))$('resultSortKey').value=savedResultSort.key;
+if(['asc','desc'].includes(savedResultSort.direction))$('resultSortDir').value=savedResultSort.direction;
+$('resultGroupPriority').checked=savedResultSort.priorityFirst===true;
+for(const id of ['resultSortKey','resultSortDir','resultGroupPriority'])$(id).addEventListener('change',()=>{rawStore('resultSortPreferences',{key:$('resultSortKey').value,direction:$('resultSortDir').value,priorityFirst:$('resultGroupPriority').checked});if(resultSortContext&&resultSortContext.gen===searchId)showDiscoveryEvents(...resultSortContext.args)});
 function showDiscoveryEvents(items,config,payload,rendered){
  resultSortContext={gen:searchId,args:[items,config,payload,rendered]};$('resultSort').hidden=!items.length;const root=$('results'),ordered=sortFoundResults(config.api_order?items:sortDiscovery(items,config)),wanted=new Set();let anchor=root.firstChild;
  for(const event of ordered){
