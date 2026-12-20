@@ -554,3 +554,10 @@ assert {'liquidity','change'} <= set(dated_results[0]['discovery_metrics'])
 
 assert "rawRead('resultSortPreferences',{})" in js and "rawStore('resultSortPreferences'," in js
 assert "cmp(resultPriority(a),resultPriority(b),'asc')" in js and 'savedResultSort.direction' in js and 'savedResultSort.key' in js
+
+from app import poly_remaining_start
+assert poly_remaining_start({'startDate':'2026-12-01'}, {'endDate':'2026-12-20','createdAt':'2026-11-01'}) == ('2026-12-01','event start')
+assert poly_remaining_start({}, {'endDate':'2026-12-20','startDate':'2026-12-21','createdAt':'2026-11-01'}) == ('2026-11-01','market creation')
+assert poly_remaining_start({}, {'endDate':'2026-12-20'}) == (None,None)
+assert 'remainingTimeLabel(metrics)' in js and 'Search order</option>' not in html
+print('REMAINING TIME METADATA CHECK: passed')
