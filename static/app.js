@@ -247,7 +247,7 @@ function sportsProgress(m,d){
  const clock=elapsed.match(/^(\d{1,3}):(\d{2})$/),minute=elapsed.match(/^(\d{1,3})(?:['′])?$/);
  const seconds=clock&&Number(clock[2])<60?Number(clock[1])*60+Number(clock[2]):null;
  const sport=String(m.sport_label||m.category||'').toLowerCase();
- const college=/^(ncaab|ncaamb|cbb|ncaaw|ncaawb|wcbb|ncaawbb|ncaam)$/.test(league)||sport.startsWith('ncaa');
+ const college=/^(ncaab|ncaamb|cbb|ncaaw|ncaawb|wcbb|ncaawbb|ncaam)$/.test(league)||/^(ncaab|ncaamb|cbb|ncaaw|ncaawb|wcbb|ncaawbb|ncaam)-/i.test(m.sports_slug||'')||sport.startsWith('ncaa');
  const basketball=college||sport==='basketball'||/^(nba|wnba|euroleague|eurocup|fiba)$/.test(league);
  const soccer=!basketball&&/^(1H|2H|HT|HALFTIME)$/.test(period);
  if(soccer){const t=seconds!==null?seconds/60:minute?Number(minute[1]):null;if(period==='HT'||period==='HALFTIME')p=50;else if(t!==null&&t<=90&&(period!=='2H'||t>=45))p=100*(90-t)/90}
