@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.78')
+app=FastAPI(title='MarketLab',version='0.9.79')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -837,7 +837,12 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
         if config['sort']=='end' and config['direction']=='asc' and (common['end'] is None or common['end']<=now):continue
         snapshot={'liquidity':liquidity,'change':common['change'],'volume24h':volume if volume is not None and volume>=0 else None,'spread_cents':common['spread'],'end_date':poly_end_date(m),'category':discovery_category_label(event,m)}
         snapshot['start_date'],snapshot['start_source']=poly_remaining_start(event,m)
-        if priority is not None:snapshot['priority_label']=priority[1]
+        if priority is not None:
+            snapshot['priority_label']=priority[1]
+            if priority[1]=='Live':
+                snapshot['sports_slug']=str(event.get('slug') or '')
+                snapshot['sports_game_id']=str(event.get('gameId') or '')
+                snapshot['sports_initial']={k:event[k] for k in ('score','period','elapsed') if event.get(k) is not None}
         positions=[]
         for pos in contract['positions']:
             metrics={**common,'price':pos['price']*100 if pos['price'] is not None else None}
