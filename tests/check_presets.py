@@ -551,3 +551,6 @@ assert poly_end_priority({'ended':True},dict(base,endDate='2026-12-10T08:00:00Z'
 assert 'function sortFoundResults(items)' in js and 'resultGroupPriority' in html
 
 assert {'liquidity','change'} <= set(dated_results[0]['discovery_metrics'])
+
+assert "rawRead('resultSortPreferences',{})" in js and "rawStore('resultSortPreferences'," in js
+assert 'savedResultSort.priorityFirst===true' in js and 'savedResultSort.direction' in js and 'savedResultSort.key' in js
