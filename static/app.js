@@ -246,9 +246,15 @@ function sportsProgress(m,d){
  let p=null;
  const clock=elapsed.match(/^(\d{1,3}):(\d{2})$/),minute=elapsed.match(/^(\d{1,3})(?:['′])?$/);
  const seconds=clock&&Number(clock[2])<60?Number(clock[1])*60+Number(clock[2]):null;
- const soccer=/^(1H|2H|HT|HALFTIME)$/.test(period);
+ const sport=String(m.sport_label||m.category||'').toLowerCase();
+ const college=/^(ncaab|ncaamb|cbb|ncaaw|ncaawb|wcbb|ncaawbb|ncaam)$/.test(league)||sport.startsWith('ncaa');
+ const basketball=college||sport==='basketball'||/^(nba|wnba|euroleague|eurocup|fiba)$/.test(league);
+ const soccer=!basketball&&/^(1H|2H|HT|HALFTIME)$/.test(period);
  if(soccer){const t=seconds!==null?seconds/60:minute?Number(minute[1]):null;if(period==='HT'||period==='HALFTIME')p=50;else if(t!==null&&t<=90&&(period!=='2H'||t>=45))p=100*(90-t)/90}
- else {const rules={nba:[4,12],wnba:[4,10],nfl:[4,15],nhl:[3,20]};const rule=rules[league];const match=period.match(/^(?:Q|P|PERIOD\s*)([1-4])$/);if(rule&&match&&seconds!==null&&Number(match[1])<=rule[0]&&seconds<=rule[1]*60)p=100*((rule[0]-Number(match[1]))*rule[1]*60+seconds)/(rule[0]*rule[1]*60)}
+ else {const rules={nba:[4,12],wnba:[4,10],nfl:[4,15],nhl:[3,20],euroleague:[4,10],eurocup:[4,10],fiba:[4,10]};
+ const half=period.match(/^(?:H([12])|([12])H)$/);
+ const rule=college?(half?[2,20]:[4,10]):rules[league]||(basketball&&half?[2,20]:null);
+ const match=half&&basketball?[half[0],half[1]||half[2]]:period.match(/^(?:Q|P|PERIOD\s*)([1-4])$/);if(basketball&&period==='HT')p=50;if(rule&&match&&seconds!==null&&Number(match[1])<=rule[0]&&seconds<=rule[1]*60)p=100*((rule[0]-Number(match[1]))*rule[1]*60+seconds)/(rule[0]*rule[1]*60)}
  const score=d.score!=null?String(d.score):'';
  const gameClock=soccer?(period==='HT'||period==='HALFTIME'?'HT':minute?Number(minute[1])+'′': [period,elapsed].filter(Boolean).join(' ')):[period,elapsed].filter(Boolean).join(' ');
  const pct=d.ended===true?'100%':p===null?'—':Math.round(Math.max(0,Math.min(100,100-p)))+'%';
