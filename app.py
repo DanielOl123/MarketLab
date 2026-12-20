@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.82')
+app=FastAPI(title='MarketLab',version='0.9.83')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -640,6 +640,23 @@ def discovery_categories(event,market):
                 elif isinstance(tag,str):values.add(tag.lower().strip())
     return values
 CATEGORY_ALIASES={'sports':{'sports','sport'},'politics':{'politics','political'},'crypto':{'crypto','cryptocurrency','cryptocurrencies'},'economics':{'economics','economy','finance','business'},'technology':{'technology','tech'},'science':{'science'},'entertainment':{'entertainment','pop culture','pop-culture','culture'}}
+def sports_display_label(event,market=None):
+    market=market or {}
+    aliases={'bundesliga':'Bundesliga','bun':'Bundesliga','epl':'Premier League','premier league':'Premier League','laliga':'La Liga','la liga':'La Liga','lal':'La Liga','serie a':'Serie A','sea':'Serie A','ligue 1':'Ligue 1','ucl':'Champions League','champions league':'Champions League','nba':'NBA','wnba':'WNBA','nhl':'NHL','nfl':'NFL','mlb':'MLB','atp':'ATP','wta':'WTA','ufc':'UFC','f1':'Formula 1','formula 1':'Formula 1','cs2':'Counter-Strike','counter-strike':'Counter-Strike','valorant':'Valorant','dota 2':'Dota 2','dota2':'Dota 2','league of legends':'League of Legends','lol':'League of Legends','pubg mobile':'PUBG Mobile','football':'Football','soccer':'Football','basketball':'Basketball','tennis':'Tennis','ice hockey':'Ice Hockey','esports':'Esports'}
+    candidates=[]
+    for obj in (event,market):
+        for key in ('league','leagueAbbreviation','seriesSlug'):
+            if isinstance(obj.get(key),str):candidates.append(obj[key])
+        slug=obj.get('slug')
+        if isinstance(slug,str):candidates.append(slug.split('-')[0])
+        for tag in obj.get('tags') or []:
+            if isinstance(tag,dict):candidates.extend([tag.get('label'),tag.get('slug')])
+        title=obj.get('title')
+        if isinstance(title,str) and ':' in title:candidates.append(title.split(':',1)[0])
+    matches=[aliases[v.strip().casefold()] for v in candidates if isinstance(v,str) and v.strip().casefold() in aliases]
+    generic={'Football','Basketball','Tennis','Ice Hockey','Esports'}
+    return next((v for v in matches if v not in generic),matches[0] if matches else None)
+
 def discovery_category_label(event,market=None):
     # Display source classification, without changing filter semantics.
     market=market or {}
@@ -837,6 +854,8 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
         if config['sort']=='end' and config['direction']=='asc' and (common['end'] is None or common['end']<=now):continue
         snapshot={'liquidity':liquidity,'change':common['change'],'volume24h':volume if volume is not None and volume>=0 else None,'spread_cents':common['spread'],'end_date':poly_end_date(m),'category':discovery_category_label(event,m)}
         snapshot['start_date'],snapshot['start_source']=poly_remaining_start(event,m)
+        sport=sports_display_label(event,m)
+        if sport and snapshot['category'] in ('Sports','Unknown','Esports'):snapshot['sport_label']=sport
         if priority is not None:
             snapshot['priority_label']=priority[1]
             if priority[1]=='Live':
@@ -1042,6 +1061,8 @@ def poly_discovery_page(q,config,cursor,now):
     return result,next_cursor,len(events)
 
 _poly_discovery_lock=threading.Lock()
+_poly_page_cache={}
+_poly_last_scan=0.0
 
 def discovery_memory_delay():
     try:
@@ -1057,8 +1078,20 @@ def discovery_memory_delay():
 
 @app.get('/api/polymarket/discover')
 def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1,include_categories:bool=False):
+    global _poly_last_scan
     with _poly_discovery_lock:
-        return _discover_poly_page(q,filters,cursor,batch,include_categories)
+        key=(q,filters,cursor,batch,include_categories)
+        now=time.monotonic()
+        cached=_poly_page_cache.get(key)
+        if cached and now-cached[0]<30:return cached[1]
+        wait=0.65-(now-_poly_last_scan)
+        if wait>0:time.sleep(wait)
+        try:result=_discover_poly_page(q,filters,cursor,batch,include_categories)
+        finally:_poly_last_scan=time.monotonic()
+        # Bounded cache, shared by visitors; no unbounded memory growth.
+        if len(_poly_page_cache)>=32:_poly_page_cache.pop(next(iter(_poly_page_cache)))
+        _poly_page_cache[key]=(time.monotonic(),result)
+        return result
 
 def _discover_poly_page(q,filters,cursor,batch,include_categories):
     config=discovery_config(filters,'polymarket')
