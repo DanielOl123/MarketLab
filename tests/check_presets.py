@@ -548,9 +548,9 @@ assert poly_end_priority({},dict(base,umaResolutionStatus='proposed'),now,1) is 
 assert poly_end_priority({'live':True},dict(base,endDate='2026-12-20T08:00:00Z'),now,1) is None
 assert poly_end_priority({'ended':True},dict(base,endDate='2026-12-10T08:00:00Z'),now,1) is None
 
-assert 'function sortFoundResults(items)' in js and 'resultGroupPriority' in html
+assert 'function sortFoundResults(items)' in js and 'resultGroupPriority' not in html
 
 assert {'liquidity','change'} <= set(dated_results[0]['discovery_metrics'])
 
 assert "rawRead('resultSortPreferences',{})" in js and "rawStore('resultSortPreferences'," in js
-assert 'savedResultSort.priorityFirst===true' in js and 'savedResultSort.direction' in js and 'savedResultSort.key' in js
+assert "cmp(resultPriority(a),resultPriority(b),'asc')" in js and 'savedResultSort.direction' in js and 'savedResultSort.key' in js
