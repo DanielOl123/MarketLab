@@ -573,3 +573,7 @@ assert 'wss://sports-api.polymarket.com/ws' in js
 assert "if(label==='Live')return sportsProgress" in js
 assert "ws.send('pong')" in js
 print('SPORTS LIVE FEED CHECK: passed')
+
+assert 'function compactMoney(' in js and 'function compactEnd(' in js
+assert 'sportsNodes.set(first,' in js and 'el.append(first,second)' in js
+print('COMPACT DISCOVERY DISPLAY CHECK: passed')
