@@ -577,3 +577,8 @@ print('SPORTS LIVE FEED CHECK: passed')
 assert 'function compactMoney(' in js and 'function compactEnd(' in js
 assert 'sportsNodes.set(first,' in js and 'el.append(first,second)' in js
 print('COMPACT DISCOVERY DISPLAY CHECK: passed')
+
+assert js.count('async function initializeMarketLab()') == 1
+assert js.count('function esportsProgress(') == 1
+assert 'const esports=esportsProgress(d)' in js
+print('ESPORTS FORMAT CHECK: passed')
