@@ -1,10 +1,22 @@
 'use strict';
+// Shared preferences are loaded before application initialization.
+const sharedKey=/^(?:ml4-|ml6-c[a-z0-9]{1,24}-)(?:currentSource|currentMarket|marketsBySource|watch|resultSortPreferences|profilesMigrated|discovery-end48-migrated|discovery-v[12]-(?:kraken|polymarket|ibkr)|(?:profile-v1-(?:kraken|polymarket|ibkr)-)?(?:customPresets|paneHeights|indicators|lastMigrated|chartType|extraCharts|floatRects|floating|layout|chartViews))$/;
+let sharedPending={},sharedTimer,sharedBusy=false;
+function localShared(){const out={};try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(sharedKey.test(k))out[k]=JSON.parse(localStorage.getItem(k))}}catch{}return out}
+async function sharedPost(settings,seed=false){const r=await fetch('/api/shared-settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings,seed}),keepalive:JSON.stringify(settings).length<50000});if(!r.ok)throw Error('Shared settings unavailable')}
+async function loadShared(){try{const r=await fetch('/api/shared-settings',{cache:'no-store',signal:AbortSignal.timeout(5000)});if(!r.ok)throw Error();const {settings}=await r.json();if(!Object.keys(settings).length){const local=localShared();if(Object.keys(local).length)await sharedPost(local,true);const next=await fetch('/api/shared-settings',{cache:'no-store'});if(!next.ok)throw Error();Object.assign(settings,(await next.json()).settings)}for(const [k,v] of Object.entries(settings))if(sharedKey.test(k))localStorage.setItem(k,JSON.stringify(v))}catch(e){console.warn('Shared settings unavailable; local cache used',e)}}
+function sharedWrite(k,v){if(!sharedKey.test(k))return;sharedPending[k]=v;clearTimeout(sharedTimer);sharedTimer=setTimeout(flushShared,700)}
+async function flushShared(){if(sharedBusy||!Object.keys(sharedPending).length)return;sharedBusy=true;const batch=sharedPending;sharedPending={};try{await sharedPost(batch)}catch(e){sharedPending={...batch,...sharedPending};console.warn('Shared settings save failed',e)}finally{sharedBusy=false;if(Object.keys(sharedPending).length)sharedTimer=setTimeout(flushShared,5000)}}
+window.addEventListener('pagehide',()=>{if(Object.keys(sharedPending).length)flushShared()});
+
+async function initializeMarketLab(){
+await loadShared();
 const $=id=>document.getElementById(id), clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const embedId=new URLSearchParams(location.search).get('chart');
 const embedded=!!(embedId&&/^c[a-z0-9]{1,24}$/.test(embedId));
 const prefix=embedded?'ml6-'+embedId+'-':'ml4-';
 if(embedded)document.body.classList.add('embedded');
-const rawStore=(k,v)=>{try{localStorage.setItem(prefix+k,JSON.stringify(v))}catch{}};
+const rawStore=(k,v)=>{try{localStorage.setItem(prefix+k,JSON.stringify(v));sharedWrite(prefix+k,v)}catch{}};
 const rawRead=(k,d)=>{try{return JSON.parse(localStorage.getItem(prefix+k))??d}catch{return d}};
 const sourceNames=['kraken','polymarket','ibkr'];
 let profileSource=rawRead('currentSource',rawRead('currentMarket',null)?.source||'kraken');
@@ -457,7 +469,10 @@ function restoreSourceLayout(){
  store('floating',false);saveChartOrder();applyChartOrder();
 }
 function makeExtra(id){const p=document.createElement('section');p.className='panel extra-chart';p.dataset.block=id;const head=document.createElement('div');head.className='heading';const title=document.createElement('h2');title.textContent='Chart window';const buttons=document.createElement('div');buttons.className='chart-order';const close=document.createElement('button');close.type='button';close.textContent='×';close.title='Close chart';close.onclick=()=>{extraIds=extraIds.filter(x=>x!==id);chartOrder=chartOrder.filter(x=>x!==id);p.remove();saveChartOrder();applyChartOrder()};head.append(title,buttons,close);const iframe=document.createElement('iframe');iframe.src='/?chart='+encodeURIComponent(id);iframe.title='Independent market chart';iframe.loading='eager';p.append(head,iframe);workspace.append(p);return p}
-if(!embedded){restoreSourceLayout();$('addChart').onclick=()=>{if(extraIds.length>=3)return status('Up to four chart windows on the free server.',true);const id='c'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);if(selected)try{localStorage.setItem('ml6-'+id+'-currentMarket',JSON.stringify({...selected,interval:$('interval').value}));localStorage.setItem('ml6-'+id+'-currentSource',JSON.stringify(selected.source))}catch{}extraIds.push(id);chartOrder.push(id);const p=makeExtra(id);saveChartOrder();applyChartOrder();p.scrollIntoView({block:'start'})}}
+if(!embedded){restoreSourceLayout();$('addChart').onclick=()=>{if(extraIds.length>=3)return status('Up to four chart windows on the free server.',true);const id='c'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);if(selected)try{localStorage.setItem('ml6-'+id+'-currentMarket',JSON.stringify({...selected,interval:$('interval').value}));localStorage.setItem('ml6-'+id+'-currentSource',JSON.stringify(selected.source));sharedWrite('ml6-'+id+'-currentMarket',{...selected,interval:$('interval').value});sharedWrite('ml6-'+id+'-currentSource',selected.source)}catch{}extraIds.push(id);chartOrder.push(id);const p=makeExtra(id);saveChartOrder();applyChartOrder();p.scrollIntoView({block:'start'})}}
 window.addEventListener('resize',redraw);if('ResizeObserver'in window)new ResizeObserver(redraw).observe(canvas);
 
 const savedType=read('chartType','candle');if([...$('chartType').options].some(o=>o.value===savedType))$('chartType').value=savedType;const storedSource=read('currentSource',legacyMarket?.source||'kraken');const initialSource=Object.hasOwn(sourceConfig,storedSource)?storedSource:'kraken';resetView();updatePresetMenu();renderWatch();openSource(initialSource);
+
+}
+initializeMarketLab().catch(e=>console.error('MarketLab initialization failed',e));
