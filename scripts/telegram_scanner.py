@@ -1,9 +1,13 @@
 """Read-only candidate scanner; notification delivery is intentionally separate."""
 import time
+import os
+import json
+import requests
+from redis import Redis
 import logging
 from app import (get, poly_tradeable, poly_end_date, discovery_time,
                  poly_remaining_start, poly_end_priority, poly_discovery_volume,
-                 poly_discovery_spread, outcome_prices)
+                 poly_discovery_spread, outcome_prices, poly_event_url)
 
 log = logging.getLogger(__name__)
 DEFAULT_FILTERS = dict(volume=10000, end=1, price=[5,95], spread=3)
@@ -27,7 +31,7 @@ def candidates(filters=None, now=None):
                 continue
             seen.add(mid)
             end = discovery_time(poly_end_date(m))
-            event = next((e for e in m.get('events', []) if isinstance(e, dict)), {})
+            event = next((e for e in (m.get('events') or []) if isinstance(e, dict)), {})
             start_value, source = poly_remaining_start(event, m)
             start = discovery_time(start_value)
             if end is None or start is None or start >= end:
@@ -49,7 +53,8 @@ def candidates(filters=None, now=None):
             priority = poly_end_priority(event,m,now,filters.get('end',1))
             rows.append(dict(market_id=mid, start=start, end=end, start_source=source,
                              threshold=end-(end-start)*0.1, volume=volume, spread=spread,
-                             priority=priority[0] if priority else None))
+                             priority=priority[0] if priority else None,
+                             question=m.get('question'), prices=prices, url=poly_event_url(m,event)))
         nxt = page.get('next_cursor')
         if not nxt:
             break
@@ -58,6 +63,31 @@ def candidates(filters=None, now=None):
         cursor = nxt
     return sorted(rows, key=lambda r: (r['priority'] is None, r['priority'] or 0, r['end']))
 
+def main():
+    db = Redis.from_url(os.environ['MARKETLAB_SCANNER_REDIS'], decode_responses=True)
+    raw = db.get('marketlab:telegram:filters')
+    filters = json.loads(raw) if raw else DEFAULT_FILTERS
+    now = time.time()
+    for row in candidates(filters, now):
+        if not row['threshold'] <= time.time() < row['end']:
+            continue
+        key = 'marketlab:telegram:sent:' + row['market_id']
+        if not db.set(key, 'pending', nx=True, ex=86400*7):
+            continue
+        message = (f"{row['question']}\nPrices: {row['prices']}\n"
+                   f"Volume 24h: {row['volume']} USD | Spread: {row['spread']} cents\n"
+                   f"Remaining: {int((row['end']-time.time())/60)} min\n{row['url']}")
+        try:
+            response = requests.post('https://api.telegram.org/bot'+os.environ['TELEGRAM_BOT_TOK']+'/sendMessage',
+                json={'chat_id':os.environ['TELEGRAM_CHAT_ID'],'text':message},timeout=15)
+            if not response.ok or not response.json().get('ok'):
+                raise RuntimeError('Telegram rejected message')
+        except Exception:
+            # Keep the claim on ambiguous network failure to avoid duplicate messages.
+            log.error('Delivery uncertain for market %s', row['market_id'])
+            continue
+        db.set(key,'sent',ex=86400*7)
+
 if __name__ == '__main__':
     logging.basicConfig(level=logging.INFO)
-    print('Candidates:', len(candidates()))
+    main()
