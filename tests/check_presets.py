@@ -561,3 +561,10 @@ assert poly_remaining_start({}, {'endDate':'2026-12-20','startDate':'2026-12-21'
 assert poly_remaining_start({}, {'endDate':'2026-12-20'}) == (None,None)
 assert 'remainingTimeLabel(metrics)' in js and 'Search order</option>' not in html
 print('REMAINING TIME METADATA CHECK: passed')
+
+from app import _SHARED_FIELDS
+assert _SHARED_FIELDS.fullmatch('ml4-resultSortPreferences')
+assert _SHARED_FIELDS.fullmatch('ml6-c123-profile-v1-polymarket-customPresets')
+assert not _SHARED_FIELDS.fullmatch('ml4-password')
+assert 'await loadShared();' in js and 'sharedWrite(prefix+k,v)' in js
+print('SHARED UI SETTINGS CHECK: passed')
