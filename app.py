@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.83')
+app=FastAPI(title='MarketLab',version='0.9.84')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -642,7 +642,7 @@ def discovery_categories(event,market):
 CATEGORY_ALIASES={'sports':{'sports','sport'},'politics':{'politics','political'},'crypto':{'crypto','cryptocurrency','cryptocurrencies'},'economics':{'economics','economy','finance','business'},'technology':{'technology','tech'},'science':{'science'},'entertainment':{'entertainment','pop culture','pop-culture','culture'}}
 def sports_display_label(event,market=None):
     market=market or {}
-    aliases={'bundesliga':'Bundesliga','bun':'Bundesliga','epl':'Premier League','premier league':'Premier League','laliga':'La Liga','la liga':'La Liga','lal':'La Liga','serie a':'Serie A','sea':'Serie A','ligue 1':'Ligue 1','ucl':'Champions League','champions league':'Champions League','nba':'NBA','wnba':'WNBA','nhl':'NHL','nfl':'NFL','mlb':'MLB','atp':'ATP','wta':'WTA','ufc':'UFC','f1':'Formula 1','formula 1':'Formula 1','cs2':'Counter-Strike','counter-strike':'Counter-Strike','valorant':'Valorant','dota 2':'Dota 2','dota2':'Dota 2','league of legends':'League of Legends','lol':'League of Legends','pubg mobile':'PUBG Mobile','football':'Football','soccer':'Football','basketball':'Basketball','tennis':'Tennis','ice hockey':'Ice Hockey','esports':'Esports'}
+    aliases={'ncaab':'NCAA','ncaamb':'NCAA','ncaam':'NCAA','cbb':'NCAA','ncaaw':'NCAA Women','ncaawb':'NCAA Women','ncaawbb':'NCAA Women','wcbb':'NCAA Women','euroleague':'EuroLeague','eurocup':'EuroCup','bundesliga':'Bundesliga','bun':'Bundesliga','epl':'Premier League','premier league':'Premier League','laliga':'La Liga','la liga':'La Liga','lal':'La Liga','serie a':'Serie A','sea':'Serie A','ligue 1':'Ligue 1','ucl':'Champions League','champions league':'Champions League','nba':'NBA','wnba':'WNBA','nhl':'NHL','nfl':'NFL','mlb':'MLB','atp':'ATP','wta':'WTA','ufc':'UFC','f1':'Formula 1','formula 1':'Formula 1','cs2':'Counter-Strike','counter-strike':'Counter-Strike','valorant':'Valorant','dota 2':'Dota 2','dota2':'Dota 2','league of legends':'League of Legends','lol':'League of Legends','pubg mobile':'PUBG Mobile','football':'Football','soccer':'Football','basketball':'Basketball','tennis':'Tennis','ice hockey':'Ice Hockey','esports':'Esports'}
     candidates=[]
     for obj in (event,market):
         for key in ('league','leagueAbbreviation','seriesSlug'):
