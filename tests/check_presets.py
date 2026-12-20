@@ -582,3 +582,10 @@ assert js.count('async function initializeMarketLab()') == 1
 assert js.count('function esportsProgress(') == 1
 assert 'const esports=esportsProgress(d)' in js
 print('ESPORTS FORMAT CHECK: passed')
+
+from app import sports_display_label
+assert sports_display_label({'slug':'bun-freiburg-stuttgart'}) == 'Bundesliga'
+assert sports_display_label({'tags':[{'label':'Basketball'},{'label':'NBA'}]}) == 'NBA'
+assert sports_display_label({'title':'Valorant: A vs B'}) == 'Valorant'
+assert 'metrics.sport_label||metrics.category' in js
+print('SPORT LABEL AND ELAPSED DISPLAY CHECK: passed')
