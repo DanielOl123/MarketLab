@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.76')
+app=FastAPI(title='MarketLab',version='0.9.77')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -768,6 +768,14 @@ def poly_discovery_prefilter(m,config,now,end):
     if 'end' in filters and not now<=end<=now+filters['end']*86400:return False
     return True
 
+def poly_remaining_start(event,m):
+    end=discovery_time(poly_end_date(m))
+    if end is None:return None,None
+    for value,source in [(m.get('gameStartTime'),'event start'),(event.get('gameStartTime'),'event start'),(event.get('startTime'),'event start'),(event.get('startDate'),'event start'),(m.get('startDate'),'market start'),(m.get('createdAt'),'market creation'),(event.get('createdAt'),'event creation')]:
+        start=discovery_time(value)
+        if start is not None and start<end:return value,source
+    return None,None
+
 def poly_end_priority(event,m,now,days):
     if m.get('acceptingOrders') is not True or m.get('closed') is not False:return None
     end=discovery_time(poly_end_date(m))
@@ -828,6 +836,7 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
         # Earliest-end ranking must not prioritize contracts whose scheduled end has passed.
         if config['sort']=='end' and config['direction']=='asc' and (common['end'] is None or common['end']<=now):continue
         snapshot={'liquidity':liquidity,'change':common['change'],'volume24h':volume if volume is not None and volume>=0 else None,'spread_cents':common['spread'],'end_date':poly_end_date(m),'category':discovery_category_label(event,m)}
+        snapshot['start_date'],snapshot['start_source']=poly_remaining_start(event,m)
         if priority is not None:snapshot['priority_label']=priority[1]
         positions=[]
         for pos in contract['positions']:
