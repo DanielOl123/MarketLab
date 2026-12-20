@@ -225,7 +225,22 @@ function mergeDiscoveryEvent(old,item,config){if(!old||!Array.isArray(item.match
 function sortDiscovery(items,config){return items.slice().sort((a,b)=>compareDiscovery(a,b,config))}
 const sportsUpdates=new Map(),sportsNodes=new Map();
 let sportsSocket=null,sportsRetry=null;
+function esportsProgress(d){
+ const raw=String(d.score??'').trim(),fields=raw.split('|').map(x=>x.trim());
+ const best=raw.match(/\bBO\s*([13579])\b/i);
+ if(!best)return null;
+ const n=Number(best[1]),wins=Math.floor(n/2)+1;
+ const series=fields.length>=3?fields[fields.length-2].match(/^(\d+)-(\d+)$/):null;
+ const map=String(d.period??'').match(/^(\d+)\s*\/\s*(\d+)$/)||String(d.elapsed??'').match(/^(\d+)\s*\/\s*(\d+)$/);
+ const a=series?Number(series[1]):null,b=series?Number(series[2]):null;
+ const valid=a!==null&&b!==null&&a<=wins&&b<=wins&&a+b<=n;
+ const current=map&&Number(map[2])===n&&Number(map[1])>=1&&Number(map[1])<=n?Number(map[1]):null;
+ const rounds=fields[0].match(/^(\d{1,3})-(\d{1,3})$/);
+ const pct=d.ended===true?0:valid?Math.round(100*Math.max(0,wins-Math.max(a,b))/wins):null;
+ return [valid?a+'-'+b:'',current?'Map '+current+'/'+n:'','BO'+n,rounds?'Rounds '+Number(rounds[1])+'-'+Number(rounds[2]):'',pct===null?'': '('+pct+'% to win)',d.ended===true?'Ended':''].filter(Boolean).join(' · ');
+}
 function sportsProgress(m,d){
+ const esports=esportsProgress(d);if(esports!==null)return esports;
  const period=String(d.period??'').trim().toUpperCase(),elapsed=String(d.elapsed??'').trim(),league=String(d.leagueAbbreviation||d.league||m.sports_slug?.split('-')[0]||'').toLowerCase();
  let parts=[d.score!=null?String(d.score):'',period,elapsed].filter(Boolean);
  let p=null;
