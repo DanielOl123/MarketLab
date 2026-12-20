@@ -173,9 +173,9 @@ assert poly_event_summary(sample_event)['event_id']=='123'
 contracts=poly_event_contracts(sample_event)
 assert len(contracts)==2 and len(contracts[0]['positions'])==2 and contracts[0]['positions'][1]['id']=='112'
 assert contracts[0]['positions'][0]['market_url']=='https://polymarket.com/event/example-match'
-with patch('app.get',return_value={'events':[sample_event,sample_event]}):
+with patch('app._poly_page_cache', {}), patch('app.get',return_value={'events':[sample_event,sample_event]}):
     assert len(search_poly_events('example'))==1
-with patch('app.get',return_value=sample_event):
+with patch('app._poly_page_cache', {}), patch('app.get',return_value=sample_event):
     assert len(get_poly_event('123')['contracts'])==2
 assert 'id="liveStatus"' not in html and "$('liveStatus')" not in js
 assert html.index('id="watchlist"')<html.index('id="saveWatch"')
@@ -189,9 +189,9 @@ paused_event={**sample_event,'id':'125','markets':[{**sample_event['markets'][0]
 mixed_event={**sample_event,'markets':[sample_event['markets'][0],{**sample_event['markets'][1],'closed':True}]}
 assert poly_event_summary(closed_event) is None and not poly_event_contracts(closed_event)
 assert len(poly_event_contracts(mixed_event))==1 and not poly_event_contracts(paused_event)
-with patch('app.get',return_value={'events':[closed_event,paused_event,mixed_event]}):
+with patch('app._poly_page_cache', {}), patch('app.get',return_value={'events':[closed_event,paused_event,mixed_event]}):
     assert [v['event_id'] for v in search_poly_events('example')]==['123']
-with patch('app.get',return_value=closed_event):
+with patch('app._poly_page_cache', {}), patch('app.get',return_value=closed_event):
     assert get_poly_event('124')['contracts']==[]
 print('ACTIVE TRADEABLE EVENT SEARCH CHECK: passed')
 
@@ -212,12 +212,12 @@ cfg=json.dumps({'filters':{'volume':10000,'price':[30,50]},'sort':'price','direc
 event={**sample_event,'markets':[{**sample_event['markets'][0],'volume24hr':20000,'liquidity':5000,'spread':0.01},{**sample_event['markets'][1],'volume24hr':100}]}
 found=poly_discovery_contracts(event,discovery_config(cfg,'polymarket'))
 assert len(found)==1 and len(found[0]['positions'])==1 and found[0]['positions'][0]['id']=='111'
-with patch('app.get',return_value={'events':[event],'next_cursor':'next'}):
+with patch('app._poly_page_cache', {}), patch('app.get',return_value={'events':[event],'next_cursor':'next'}):
     result=discover_poly('',cfg,'')
     assert result['next_cursor']=='next' and result['items'][0]['match_count']==1
-with patch('app.get',return_value={'events':[event],'pagination':{'hasMore':True}}):
+with patch('app._poly_page_cache', {}), patch('app.get',return_value={'events':[event],'pagination':{'hasMore':True}}):
     assert discover_poly('example',cfg,'2')['next_cursor']=='3'
-with patch('app.get',return_value=event):
+with patch('app._poly_page_cache', {}), patch('app.get',return_value=event):
     assert len(get_poly_event('123',cfg)['contracts'][0]['positions'])==1
 with patch('app.kraken_pairs',return_value=pairs),patch('app.kraken_price_context',return_value=(ticks,rates)):
     result=discover_kraken('',json.dumps({'filters':{'category':'USDC'},'sort':'price','direction':'asc'}))
@@ -250,24 +250,24 @@ dated={**sample_event,'markets':[dated_market(21,'Overdue','2026-12-15T12:00:00Z
 dated_results=poly_discovery_contracts(dated,discovery_config(end_cfg,'polymarket'),fixed_now)
 assert [c['question'] for c in dated_results]==['Nearest','Later']
 assert {k:v for k,v in dated_results[0]['discovery_metrics'].items() if k not in ('category','liquidity','change','start_date','start_source')}=={'volume24h':6500.0,'spread_cents':3.0,'end_date':'2026-12-17T12:00:00+00:00'}
-with patch('app.get',return_value={'events':[dated],'next_cursor':None}),patch('app.time.time',return_value=fixed_now):
+with patch('app._poly_page_cache', {}), patch('app.get',return_value={'events':[dated],'next_cursor':None}),patch('app.time.time',return_value=fixed_now):
     matched=discover_poly('example',end_cfg,'')['items'][0]
     assert matched['match_count']==4 and matched['matching_contract']=='Nearest'
     assert matched['discovery_metrics']==dated_results[0]['discovery_metrics']
     assert matched['sort_value']==dated_results[0]['sort_value']
-with patch('app.get',return_value=dated),patch('app.time.time',return_value=fixed_now):
+with patch('app._poly_page_cache', {}), patch('app.get',return_value=dated),patch('app.time.time',return_value=fixed_now):
     assert [c['question'] for c in get_poly_event('123',end_cfg)['contracts']]==['Nearest','Later']
 assert 'discoveryMetricsLine(event.discovery_metrics,' in js and 'discoveryMetricsLine(m.discovery_metrics,' in js
 print('FUTURE END SORT AND MATCHED CONTRACT METRICS CHECK: passed')
 
 # Every request reads exactly one upstream page. Opaque cursor continues on the next request.
-with patch('app.get',side_effect=[{'events':[event],'next_cursor':'next-page'},{'events':[{**event,'id':'126'}],'next_cursor':None}]) as upstream:
+with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[{'events':[event],'next_cursor':'next-page'},{'events':[{**event,'id':'126'}],'next_cursor':None}]) as upstream:
     first=discover_poly('',cfg,'')
     second=discover_poly('',cfg,first['next_cursor'])
     assert first['pages']==second['pages']==1 and first['scanned']==second['scanned']==1
     assert upstream.call_args_list[1].args[1]['after_cursor']=='next-page'
     assert second['next_cursor'] is None
-with patch('app.get') as upstream:
+with patch('app._poly_page_cache', {}), patch('app.get') as upstream:
     try:discover_poly('',cfg,'',8)
     except Exception as exc:assert exc.status_code==400
     else:raise AssertionError('Multiple pages per request accepted')
@@ -282,7 +282,7 @@ early=with_parent(dated_market(31,'Earliest','2026-12-17T12:00:00Z',6500,.03),12
 later=with_parent(dated_market(32,'Later same event','2026-12-19T12:00:00Z',9000,.01),123)
 other=with_parent(dated_market(33,'Other event','2026-12-18T12:00:00Z',7500,.02),124)
 low=with_parent(dated_market(34,'Below volume','2026-12-16T22:00:00Z',4999,.01),125)
-with patch('app.get',side_effect=[{'markets':[low,early],'next_cursor':'A'},{'markets':[other,later],'next_cursor':None}]) as upstream,patch('app.time.time',return_value=fixed_now):
+with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[{'markets':[low,early],'next_cursor':'A'},{'markets':[other,later],'next_cursor':None}]) as upstream,patch('app.time.time',return_value=fixed_now):
     first=discover_poly('',end_cfg,'',1)
     second=discover_poly('',end_cfg,first['next_cursor'],1)
     assert first['scan_unit']=='contracts' and first['scanned']==2 and first['items'][0]['event_id']=='123'
@@ -292,14 +292,14 @@ with patch('app.get',side_effect=[{'markets':[low,early],'next_cursor':'A'},{'ma
     assert params['order']=='endDate' and params['ascending']=='true' and params['end_date_min']=='2026-12-16T19:00:00+00:00'
     assert upstream.call_args_list[1].args[1]['after_cursor']=='A'
     assert upstream.call_args_list[1].args[1]['end_date_min']==params['end_date_min']
-with patch('app.get',side_effect=[{'markets':[later],'next_cursor':'A'},{'markets':[early],'next_cursor':None}]),patch('app.time.time',return_value=fixed_now):
+with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[{'markets':[later],'next_cursor':'A'},{'markets':[early],'next_cursor':None}]),patch('app.time.time',return_value=fixed_now):
     first=discover_poly('',end_cfg,'')
     try:discover_poly('',end_cfg,first['next_cursor'])
     except Exception as exc:assert exc.status_code==502 and exc.detail=='Polymarket returned non-ascending end dates'
     else:raise AssertionError('Non-ascending page accepted')
-with patch('app.get',return_value={'markets':[dated_market(35,'Standalone','2026-12-17T12:00:00Z',6000,.02)]}),patch('app.time.time',return_value=fixed_now):
+with patch('app._poly_page_cache', {}), patch('app.get',return_value={'markets':[dated_market(35,'Standalone','2026-12-17T12:00:00Z',6000,.02)]}),patch('app.time.time',return_value=fixed_now):
     assert discover_poly('',end_cfg,'')['items'][0]['event_id']=='m-35'
-with patch('app.get',return_value=dated_market(35,'Standalone','2026-12-17T12:00:00Z',6000,.02)),patch('app.time.time',return_value=fixed_now):
+with patch('app._poly_page_cache', {}), patch('app.get',return_value=dated_market(35,'Standalone','2026-12-17T12:00:00Z',6000,.02)),patch('app.time.time',return_value=fixed_now):
     assert len(get_poly_event('m-35',end_cfg)['contracts'])==1
 assert 'mergeDiscoveryEvent(found.get(key),item,config)' in js
 print('UPSTREAM MARKET END ORDER AND GROUPED CURSOR CHECK: passed')
@@ -313,7 +313,7 @@ assert poly_discovery_spread({'bestBid':0.47,'bestAsk':0.50})==3.0
 assert poly_discovery_volume({'volumeNum':100000}) is None
 assert not poly_discovery_prefilter({'volumeNum':100000,'spread':.01},cfg_fast,fixed_now,fixed_now+86400)
 from app import poly_discovery_contracts as full_match
-with patch('app.get',return_value={'markets':[low,early]}),patch('app.time.time',return_value=fixed_now),patch('app.poly_discovery_contracts',wraps=full_match) as matcher:
+with patch('app._poly_page_cache', {}), patch('app.get',return_value={'markets':[low,early]}),patch('app.time.time',return_value=fixed_now),patch('app.poly_discovery_contracts',wraps=full_match) as matcher:
     fast=discover_poly('',end_cfg,'')
     assert fast['scanned']==2 and fast['items'][0]['event_id']=='123' and matcher.call_count==1
 assert 'rendered=new Map()' in js and 'entry.signature!==signature' in js and 'root.insertBefore(entry.node,anchor)' in js
@@ -323,7 +323,7 @@ print('FAST PREFILTER AND REUSED RESULT ROWS CHECK: passed')
 end72=json.dumps({'filters':{'end':3,'volume':5000,'spread':3},'sort':'end','direction':'asc'})
 at_limit=with_parent(dated_market(41,'Exactly 72 hours','2026-12-19T19:00:00Z',7000,.02),141)
 over_limit=with_parent(dated_market(42,'After cutoff','2026-12-19T19:00:01Z',7000,.02),142)
-with patch('app.get',side_effect=[{'markets':[early],'next_cursor':'A'},{'markets':[at_limit,over_limit],'next_cursor':'B'}]) as upstream:
+with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[{'markets':[early],'next_cursor':'A'},{'markets':[at_limit,over_limit],'next_cursor':'B'}]) as upstream:
     with patch('app.time.time',return_value=fixed_now):
         first=discover_poly('',end72,'')
     with patch('app.time.time',return_value=fixed_now+300):
@@ -333,7 +333,7 @@ with patch('app.get',side_effect=[{'markets':[early],'next_cursor':'A'},{'market
     assert params1['limit']==100 and params1['end_date_max']=='2026-12-19T19:00:00+00:00'
     assert params1['end_date_min']==params2['end_date_min'] and params1['end_date_max']==params2['end_date_max']
 end12=json.dumps({'filters':{'end':.5},'sort':'end','direction':'asc'})
-with patch('app.get',return_value={'markets':[]}) as upstream,patch('app.time.time',return_value=fixed_now):
+with patch('app._poly_page_cache', {}), patch('app.get',return_value={'markets':[]}) as upstream,patch('app.time.time',return_value=fixed_now):
     discover_poly('',end12,'')
     assert upstream.call_args.args[1]['end_date_max']=='2026-12-17T07:00:00+00:00'
 assert "end:['End','number','Within (hours)',2]" in js and "end_priority:'End Priority'" in js and "end:'End'" not in js and 'Number(v)/24' in js
@@ -350,7 +350,7 @@ assert discovery_market_mode('',rules)
 assert [v['id'] for v in discovery_sort([{'id':'missing','sort_values':[1,None,0]},{'id':'wide','sort_values':[1,6000,3]},{'id':'tight','sort_values':[1,6000,1]},{'id':'high','sort_values':[1,9000,3]},{'id':'later','sort_values':[2,20000,0]}],rules)]==['high','tight','wide','missing','later']
 same_early=with_parent(dated_market(61,'Higher volume same date','2026-12-17T12:00:00Z',9500,.03),123)
 same_tight=with_parent(dated_market(62,'Tighter same date','2026-12-17T12:00:00Z',9500,.01),123)
-with patch('app.get',side_effect=[{'markets':[early],'next_cursor':'A'},{'markets':[same_early,same_tight,other],'next_cursor':None}]),patch('app.time.time',return_value=fixed_now):
+with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[{'markets':[early],'next_cursor':'A'},{'markets':[same_early,same_tight,other],'next_cursor':None}]),patch('app.time.time',return_value=fixed_now):
     first=discover_poly('',multi,'')
     second=discover_poly('',multi,first['next_cursor'])
     merged=merge_market_discovery(first['items'][0],second['items'][0],rules)
@@ -358,7 +358,7 @@ with patch('app.get',side_effect=[{'markets':[early],'next_cursor':'A'},{'market
     assert merged['sort_values'][1:]==[9500.0,1.0]
 volume_first=json.dumps({'filters':{'end':3},'sorts':[{'key':'volume','direction':'desc'},{'key':'end','direction':'asc'}]})
 assert discovery_market_mode('',discovery_config(volume_first,'polymarket'))
-with patch('app.get',return_value={'markets':[early,other,same_early]}) as upstream,patch('app.time.time',return_value=fixed_now):
+with patch('app._poly_page_cache', {}), patch('app.get',return_value={'markets':[early,other,same_early]}) as upstream,patch('app.time.time',return_value=fixed_now):
     # Dates in API order; sorting by volume takes place locally.
     upstream.return_value={'markets':[early,same_early,other]}
     ranked=discover_poly('',volume_first,'')['items']
@@ -379,7 +379,7 @@ api_cfg=json.dumps({'api_order':True,'filters':{'end':3},'sorts':[{'key':'end','
 # Same date: low volume first as API orders it. Next page must continue that ordering.
 same_low=with_parent(dated_market(81,'Low first','2026-12-17T12:00:00Z',1000,.02),181)
 same_high=with_parent(dated_market(82,'High second','2026-12-17T12:00:00Z',9000,.02),182)
-with patch('app.get',side_effect=[{'markets':[same_low],'next_cursor':'A'},{'markets':[same_high,other],'next_cursor':None}]) as upstream,patch('app.time.time',return_value=fixed_now):
+with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[{'markets':[same_low],'next_cursor':'A'},{'markets':[same_high,other],'next_cursor':None}]) as upstream,patch('app.time.time',return_value=fixed_now):
     first=discover_poly('',api_cfg,'')
     second=discover_poly('',api_cfg,first['next_cursor'])
     assert [v['event_id'] for v in first['items']+second['items']]==['181','182','124']
@@ -387,12 +387,12 @@ with patch('app.get',side_effect=[{'markets':[same_low],'next_cursor':'A'},{'mar
     assert upstream.call_args_list[1].args[1]['ascending']=='true'
     assert upstream.call_args_list[1].args[1]['after_cursor']=='A'
     assert upstream.call_args_list[1].args[1]['end_date_max']=='2026-12-19T19:00:00+00:00'
-with patch('app.get',return_value={'markets':[same_high,same_low]}),patch('app.time.time',return_value=fixed_now):
+with patch('app._poly_page_cache', {}), patch('app.get',return_value={'markets':[same_high,same_low]}),patch('app.time.time',return_value=fixed_now):
     try:discover_poly('',api_cfg,'')
     except Exception as exc:assert exc.status_code==502 and exc.detail=='Polymarket returned inconsistent API ordering'
     else:raise AssertionError('Ignored secondary API criterion accepted')
 api_volume=json.dumps({'api_order':True,'filters':{'end':3},'sorts':[{'key':'volume','direction':'desc'},{'key':'total','direction':'desc'}]})
-with patch('app.get',return_value={'markets':[dict(same_high,volumeNum=40000),dict(same_low,volumeNum=20000)]}) as upstream,patch('app.time.time',return_value=fixed_now):
+with patch('app._poly_page_cache', {}), patch('app.get',return_value={'markets':[dict(same_high,volumeNum=40000),dict(same_low,volumeNum=20000)]}) as upstream,patch('app.time.time',return_value=fixed_now):
     assert [v['event_id'] for v in discover_poly('',api_volume,'')['items']]==['182','181']
     assert upstream.call_args.args[1]['order']=='volume24hr,volume'
     assert upstream.call_args.args[1]['ascending']=='false'
@@ -409,7 +409,7 @@ print('VERIFIED SINGLE CRITERION UI CHECK: passed')
 
 assert "filters:s==='polymarket'?{end:2}:{}" in js and 'discovery-end48-migrated' in js
 end48=json.dumps({'api_order':True,'filters':{'end':2},'sorts':[{'key':'end','direction':'asc'}]})
-with patch('app.get',return_value={'markets':[]}) as upstream,patch('app.time.time',return_value=fixed_now):
+with patch('app._poly_page_cache', {}), patch('app.get',return_value={'markets':[]}) as upstream,patch('app.time.time',return_value=fixed_now):
     discover_poly('',end48,'')
     assert upstream.call_args.args[1]['end_date_max']=='2026-12-18T19:00:00+00:00'
 print('48-HOUR DEFAULT AND API CUTOFF CHECK: passed')
@@ -418,7 +418,7 @@ print('48-HOUR DEFAULT AND API CUTOFF CHECK: passed')
 named_event={**sample_event,'id':'901','title':'Example High match','markets':[{**sample_event['markets'][0],'endDate':'2030-01-01T00:00:00Z'},{**sample_event['markets'][1],'closed':True}]}
 wrong_title={**named_event,'id':'902','title':'Other event','markets':[{**named_event['markets'][0],'question':'Example High match'}]}
 closed_named={**named_event,'id':'903','closed':True}
-with patch('app.get',side_effect=[{'events':[wrong_title,closed_named],'pagination':{'hasMore':True}},{'events':[named_event],'pagination':{'hasMore':False}}]) as upstream:
+with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[{'events':[wrong_title,closed_named],'pagination':{'hasMore':True}},{'events':[named_event],'pagination':{'hasMore':False}}]) as upstream:
     first=discover_poly('EXAMPLE high',end48,'')
     assert first['items']==[] and first['next_cursor']=='2' and first['scan_unit']=='events'
     second=discover_poly('EXAMPLE high',end48,first['next_cursor'])
@@ -438,19 +438,19 @@ assert poly_event_summary(main_game)['group_key']==poly_event_summary(more_game)
 assert poly_event_summary(more_game)['label']=='Alpha vs Beta'
 assert poly_event_summary(another_game)['group_key']!=poly_event_summary(main_game)['group_key']
 for start,other in [(main_game,more_game),(more_game,main_game)]:
-    with patch('app.get',side_effect=[start,other]) as upstream:
+    with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[start,other]) as upstream:
         grouped=get_poly_event(start['id'],grouped=True)
         assert not grouped['partial_related']
         assert grouped['label']=='Alpha vs Beta'
         assert [p['id'] for c in grouped['contracts'] for p in c['positions']]==['111','112','113','114']
         assert upstream.call_args_list[1].args[0].endswith('/events/slug/'+other['slug'])
         assert grouped['contracts'][1]['positions'][0]['market_url'].endswith(more_game['slug'])
-with patch('app.get',side_effect=[main_game,{**more_game,'gameId':'unrelated'}]):
+with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[main_game,{**more_game,'gameId':'unrelated'}]):
     assert get_poly_event('950',grouped=True)['partial_related']
-with patch('app.get',side_effect=[main_game,RuntimeError('upstream unavailable')]):
+with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[main_game,RuntimeError('upstream unavailable')]):
     partial=get_poly_event('950',grouped=True)
     assert partial['partial_related'] and len(partial['contracts'])==1
-with patch('app.get',side_effect=[main_game,more_game]),patch('app.time.time',return_value=fixed_now):
+with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[main_game,more_game]),patch('app.time.time',return_value=fixed_now):
     assert len(get_poly_event('950',end48,grouped=True)['contracts'])==2
 assert 'function discoveryEventKey(event)' in js and 'found.set(key,mergeDiscoveryEvent' in js and "grouped:'true'" in js
 print('MORE MARKETS EXACT EVENT GROUPING, SIBLING LOOKUP AND OUTCOME DEDUPLICATION CHECK: passed')
@@ -479,7 +479,7 @@ assert 'event_end_sort' not in js and 'Estimated end:' not in js
 from app import poly_api_discovery_page
 market1={**dated_market(71,'Earlier','2026-12-17T08:00:00Z',10000,.01),'events':[{'id':'971','title':'Example non-live','live':False,'ended':True}]}
 market2={**dated_market(72,'Later','2026-12-17T12:00:00Z',10000,.01),'events':[{'id':'972','title':'Example live','live':True,'startTime':'2026-12-16T18:00:00Z'}]}
-with patch('app.get',return_value={'markets':[market1,market2]} ) as upstream,patch('app.time.time',return_value=fixed_now):
+with patch('app._poly_page_cache', {}), patch('app.get',return_value={'markets':[market1,market2]} ) as upstream,patch('app.time.time',return_value=fixed_now):
     page=discover_poly('',end48,'')
     assert [e['event_id'] for e in page['items']]==['971','972']
     assert page['scan_unit']=='contracts' and page['items'][0]['discovery_metrics']['end_date']=='2026-12-17T08:00:00+00:00'
@@ -494,7 +494,7 @@ assert poly_source_category([{'label':'Weather','slug':'weather'},{'label':'Dail
 assert poly_source_category([{'label':'Olympics','slug':'olympics'}])=='Olympics'
 assert poly_source_category([{'label':'Hide From New','slug':'hide-from-new'}])=='Unknown'
 poly_category_lookup.cache_clear()
-with patch('app.get',side_effect=lambda url,params=None: {'markets':[market1,market2]} if url.endswith('/markets/keyset') else [{'label':'Politics','slug':'politics'}] if url.endswith('/971/tags') else [{'label':'Sports','slug':'sports'}]),patch('app.time.time',return_value=fixed_now):
+with patch('app._poly_page_cache', {}), patch('app.get',side_effect=lambda url,params=None: {'markets':[market1,market2]} if url.endswith('/markets/keyset') else [{'label':'Politics','slug':'politics'}] if url.endswith('/971/tags') else [{'label':'Sports','slug':'sports'}]),patch('app.time.time',return_value=fixed_now):
     enriched=discover_poly('',end48,'',include_categories=True)
     assert [e['event_id'] for e in enriched['items']]==['971','972']
     assert [e['discovery_metrics']['category'] for e in enriched['items']]==['Politics','Sports']
