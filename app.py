@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.77')
+app=FastAPI(title='MarketLab',version='0.9.78')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -1486,5 +1486,44 @@ def public_feed_smoke_test():
                 if len(result['rows'])>=2:break
         except Exception as exc:log.warning('FEED CHECK Polymarket active market failed: %s',safe_upstream_error(exc))
     threading.Thread(target=check,daemon=True,name='public-feed-check').start()
+
+# Public, shared UI preferences only; never credentials or account data.
+import json
+import re
+from redis import Redis
+from redis.exceptions import RedisError
+
+_SHARED_KEY = 'marketlab:ui:v1'
+_SHARED_FIELDS = re.compile(r'(?:ml4-|ml6-c[a-z0-9]{1,24}-)(?:currentSource|currentMarket|marketsBySource|watch|resultSortPreferences|profilesMigrated|discovery-end48-migrated|discovery-v[12]-(?:kraken|polymarket|ibkr)|(?:profile-v1-(?:kraken|polymarket|ibkr)-)?(?:customPresets|paneHeights|indicators|lastMigrated|chartType|extraCharts|floatRects|floating|layout|chartViews))')
+def shared_store():
+    url=os.getenv('MARKETLAB_SHARED_REDIS')
+    if not url:raise HTTPException(503,'Shared settings unavailable')
+    return Redis.from_url(url,decode_responses=True,socket_timeout=3,socket_connect_timeout=3)
+
+@app.get('/api/shared-settings')
+def shared_settings_get():
+    try:return {'settings':{k:json.loads(v) for k,v in shared_store().hgetall(_SHARED_KEY).items() if _SHARED_FIELDS.fullmatch(k)}}
+    except RedisError:raise HTTPException(503,'Shared settings unavailable')
+
+@app.post('/api/shared-settings')
+def shared_settings_write(data:dict):
+    changes=data.get('settings')
+    if not isinstance(changes,dict) or len(changes)>200:raise HTTPException(400,'Invalid settings')
+    encoded={}
+    for k,v in changes.items():
+        if not _SHARED_FIELDS.fullmatch(k):raise HTTPException(400,'Invalid setting key')
+        value=json.dumps(v,allow_nan=False)
+        if len(value)>100000:raise HTTPException(413,'Setting too large')
+        encoded[k]=value
+    try:
+        db=shared_store()
+        if encoded:
+            if data.get('seed') is True:
+                with db.pipeline() as p:
+                    for k,v in encoded.items():p.hsetnx(_SHARED_KEY,k,v)
+                    p.execute()
+            else:db.hset(_SHARED_KEY,mapping=encoded)
+        return {'ok':True}
+    except RedisError:raise HTTPException(503,'Shared settings unavailable')
 
 app.mount('/',StaticFiles(directory=Path(__file__).parent/'static',html=True),name='static')
