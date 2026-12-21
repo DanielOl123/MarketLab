@@ -12,15 +12,16 @@ def publish_recheck(due, *, now=None, post=requests.post):
     token = os.environ['QSTASH_TOKEN']
     destination = os.environ['MARKETLAB_AUTOMATION_URL'].rstrip('/') + '/api/automation/recheck'
     base = os.environ.get('QSTASH_URL', 'https://qstash-eu-central-1.upstash.io').rstrip('/')
-    # Batch candidates by minute to limit messages and avoid one job per position.
-    slot = math.ceil(due / 60) * 60
+    # Batch candidates by second to limit messages and avoid one job per position.
+    slot = math.ceil(due)
     dedup = hashlib.sha256(f'recheck:{slot}'.encode()).hexdigest()
     try:
         response = post(base + '/v2/publish/' + destination,
             headers={'Authorization': 'Bearer ' + token,
                      'Upstash-Not-Before': str(slot),
                      'Upstash-Deduplication-Id': dedup,
-                     'Content-Type': 'application/json'},
+                     'Content-Type': 'application/json',
+                     'Upstash-Forward-X-Automation-Secret': os.environ['MARKETLAB_AUTOMATION_SECRET']},
             json={'slot': slot}, timeout=(5, 15))
         response.raise_for_status()
     except requests.RequestException:
@@ -37,7 +38,7 @@ def run_cycle(db, *, schedule=True, clock=time.time):
         if signal['due_at'] <= now < signal['end_at']:
             sent += send_signal(db, signal, now=now) == 'sent'
         elif schedule and now < signal['due_at'] < now + 1800:
-            slot = math.ceil(signal['due_at'] / 60) * 60
+            slot = math.ceil(signal['due_at'])
             if slot >= signal['end_at']:
                 continue
             slots.add(slot)
