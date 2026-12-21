@@ -27,8 +27,8 @@ def send_signal(db, signal, *, now=None, post=requests.post):
     now = time.time() if now is None else now
     if not signal['due_at'] <= now < signal['end_at']:
         return 'outside_window'
-    token = os.environ.get('MARKETLAB_TELEGRAM_BOT_TOKEN')
-    chat = os.environ.get('MARKETLAB_TELEGRAM_CHAT_ID')
+    token = (os.environ.get('MARKETLAB_TELEGRAM_BOT_TOKEN') or os.environ.get('TELEGRAM_BOT_TOK'))
+    chat = (os.environ.get('MARKETLAB_TELEGRAM_CHAT_ID') or os.environ.get('TELEGRAM_CHAT_ID'))
     if not token or not chat:
         raise TelegramDeliveryError('Telegram credentials are not configured')
     digest = hashlib.sha256(f"{chat}:{signal['position_id']}".encode()).hexdigest()
