@@ -20,8 +20,7 @@ def publish_recheck(due, *, now=None, post=requests.post):
             headers={'Authorization': 'Bearer ' + token,
                      'Upstash-Not-Before': str(slot),
                      'Upstash-Deduplication-Id': dedup,
-                     'Content-Type': 'application/json',
-                     'Upstash-Forward-X-Automation-Secret': os.environ['MARKETLAB_AUTOMATION_SECRET']},
+                     'Content-Type': 'application/json'},
             json={'slot': slot}, timeout=(5, 15))
         response.raise_for_status()
     except requests.RequestException:
