@@ -40,6 +40,8 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
     def active():
         return db.get('marketlab:automation:enabled')=='1' and db.get('marketlab:automation:started')==session
     config = load_config(db, prefs)
+    query=json.loads(db.hget(SETTINGS_KEY,'ml4-automationSearchQuery') or '""')
+    if query: config['api_order']=False
     cursor = ''
     seen = set()
     candidates = {}
@@ -49,11 +51,11 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
     for page in range(max_pages):
         if not active(): return {'stopped':True,'scanned':scanned,'candidates':[]}
         now = clock()
-        items, next_cursor, count = poly_discovery_page('', config, cursor, now)
+        items, next_cursor, count = poly_discovery_page(query, config, cursor, now)
         if not active(): return {'stopped':True,'scanned':scanned,'candidates':[]}
         scanned += count
         for item in items:
-            eid=item['event_id']
+            eid=item.get('group_key') or item['event_id']
             events[eid]=merge_market_discovery(events.get(eid),item,config)
             for contract in item['contracts']:
                 metrics = contract['discovery_metrics']
@@ -62,9 +64,9 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
                 if window is None:
                     continue
                 for pos in contract['positions']:
-                    key = str(item['event_id'])+':'+str(pos['id'])
+                    key = str(eid)+':'+str(pos['id'])
                     candidates[key] = {'position_id': str(pos['id']),
-                        'market_id': contract['market_id'], 'event_id': item['event_id'],
+                        'market_id': contract['market_id'], 'event_id': eid,
                         'question': contract['question'], 'outcome': pos.get('outcome'),
                         'price': pos.get('price'), 'url': pos.get('market_url'),
                         'start_source': metrics.get('start_source'), **window}
@@ -79,14 +81,25 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
             def rank(e):
                 return ranks.get(e['discovery_metrics'].get('priority_label'),4)
             field=sort.get('key','priority')
-            if field in ('volume24h','liquidity','spread_cents'):
-                ordered.sort(key=lambda e: (e['discovery_metrics'].get(field) is None, (e['discovery_metrics'].get(field) or 0)*(1 if sort.get('direction')=='asc' else -1)))
+            direction=sort.get('direction','asc')
+            def metric(e):
+                m=e['discovery_metrics']
+                if field=='original': return None
+                if field=='priority' and rank(e)==1:
+                    from search_progress import live_remaining
+                    return live_remaining(m)
+                if field in ('priority','end'): return discovery_time(m.get('end_date'))
+                if field=='price':
+                    prices=[p['price'] for c in e['contracts'] for p in c['positions'] if isinstance(p.get('price'),(int,float))]
+                    return (min(prices) if direction=='asc' else max(prices)) if prices else None
+                return m.get(field)
+            ordered.sort(key=lambda e: (metric(e) is None, (metric(e) or 0)*(1 if direction=='asc' else -1)))
             ordered.sort(key=rank)
-            order={e['event_id']:i for i,e in enumerate(ordered)}
+            order={(e.get('group_key') or e['event_id']):i for i,e in enumerate(ordered)}
             for signal in candidates.values():
                 event=events[signal['event_id']]
                 signal['event_label']=event['label']
-                signal['contracts']=discovery_sort(event['contracts'],config) if not config.get('api_order') else event['contracts']
+                signal['contracts']=event['contracts']
                 signal['filters']=config['filters']
             return {'complete': True, 'scanned': scanned, 'pages': page + 1,
                     'candidates': sorted(candidates.values(),key=lambda x:order[x['event_id']])}
