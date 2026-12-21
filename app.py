@@ -1617,7 +1617,11 @@ async def automation_run(request: Request, data: dict):
         return {'enabled': False}
     if request.url.path.endswith('/scan') and not data.get('immediate') and (int(time.time())//60)%prefs['interval_minutes'] >= 5:
         return {'skipped':True}
-    from automation_scheduler import run_cycle
+    try:
+        from automation_scheduler import run_cycle
+    except Exception:
+        db.set('marketlab:automation:stage','error')
+        raise
     lock = db.lock('marketlab:automation:scan-lock', timeout=900, blocking_timeout=0)
     if not lock.acquire():
         raise HTTPException(503, 'Automation scan busy')
