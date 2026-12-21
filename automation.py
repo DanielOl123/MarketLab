@@ -36,6 +36,9 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
     db = db if db is not None else shared_store()
     from automation_preferences import preferences
     prefs = preferences(db)
+    session=db.get('marketlab:automation:started')
+    def active():
+        return db.get('marketlab:automation:enabled')=='1' and db.get('marketlab:automation:started')==session
     config = load_config(db, prefs)
     cursor = ''
     seen = set()
@@ -44,8 +47,10 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
     scanned = 0
     reported = 0
     for page in range(max_pages):
+        if not active(): return {'stopped':True,'scanned':scanned,'candidates':[]}
         now = clock()
         items, next_cursor, count = poly_discovery_page('', config, cursor, now)
+        if not active(): return {'stopped':True,'scanned':scanned,'candidates':[]}
         scanned += count
         for item in items:
             eid=item['event_id']
