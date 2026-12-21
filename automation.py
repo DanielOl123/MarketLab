@@ -1,7 +1,7 @@
 """Read-only automation scanner. No notifications or scheduling side effects."""
 import json
 import time
-from app import (shared_store, discovery_config, poly_market_discovery_page,
+from app import (shared_store, discovery_config, poly_discovery_page, discovery_sort, merge_market_discovery,
                  discovery_time, discovery_memory_delay)
 
 FILTER_KEY = 'ml4-discovery-v2-polymarket'
@@ -10,8 +10,6 @@ SETTINGS_KEY = 'marketlab:ui:v1'
 
 def load_config(db, prefs=None):
     raw = db.hget(SETTINGS_KEY, FILTER_KEY) or db.hget(SETTINGS_KEY, LEGACY_KEY)
-    if prefs and prefs['sync'] != 'auto':
-        raw = db.get('marketlab:automation:filters')
     if not raw:
         raise ValueError('Save Polymarket filters in Market Lab first')
     saved = json.loads(raw)
@@ -24,7 +22,7 @@ def load_config(db, prefs=None):
         else:
             filters[key] = float(value)
     return discovery_config(json.dumps({'filters': filters,
-        'sort': 'volume', 'direction': 'desc'}), 'polymarket')
+        'sort': saved.get('sort','end_priority'), 'direction': saved.get('direction','asc'), 'sorts': saved.get('sorts'), 'api_order': saved.get('sort','end_priority')!='end_priority'}), 'polymarket')
 
 def notification_window(start, end, now, fraction=0.1):
     if not 0 < fraction <= 1:
@@ -42,12 +40,15 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
     cursor = ''
     seen = set()
     candidates = {}
+    events = {}
     scanned = 0
     for page in range(max_pages):
         now = clock()
-        items, next_cursor, count = poly_market_discovery_page(config, cursor, now)
+        items, next_cursor, count = poly_discovery_page('', config, cursor, now)
         scanned += count
         for item in items:
+            eid=item['event_id']
+            events[eid]=merge_market_discovery(events.get(eid),item,config)
             for contract in item['contracts']:
                 metrics = contract['discovery_metrics']
                 window = notification_window(discovery_time(metrics.get('start_date')),
@@ -55,15 +56,31 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
                 if window is None:
                     continue
                 for pos in contract['positions']:
-                    key = str(pos['id'])
-                    candidates[key] = {'position_id': key,
+                    key = str(item['event_id'])+':'+str(pos['id'])
+                    candidates[key] = {'position_id': str(pos['id']),
                         'market_id': contract['market_id'], 'event_id': item['event_id'],
                         'question': contract['question'], 'outcome': pos.get('outcome'),
                         'price': pos.get('price'), 'url': pos.get('market_url'),
                         'start_source': metrics.get('start_source'), **window}
         if not next_cursor:
+            ordered=discovery_sort(events.values(),config) if not config.get('api_order') else list(events.values())
+            raw_sort=db.hget(SETTINGS_KEY,'ml4-resultSortPreferences')
+            sort=json.loads(raw_sort) if raw_sort else {}
+            ranks={'Awaiting Resolution':0,'Live':1,'Overdue':2,'Upcoming':3}
+            def rank(e):
+                return ranks.get(e['discovery_metrics'].get('priority_label'),4)
+            field=sort.get('key','priority')
+            if field in ('volume24h','liquidity','spread_cents'):
+                ordered.sort(key=lambda e: (e['discovery_metrics'].get(field) is None, (e['discovery_metrics'].get(field) or 0)*(1 if sort.get('direction')=='asc' else -1)))
+            ordered.sort(key=rank)
+            order={e['event_id']:i for i,e in enumerate(ordered)}
+            for signal in candidates.values():
+                event=events[signal['event_id']]
+                signal['event_label']=event['label']
+                signal['contracts']=discovery_sort(event['contracts'],config) if not config.get('api_order') else event['contracts']
+                signal['filters']=config['filters']
             return {'complete': True, 'scanned': scanned, 'pages': page + 1,
-                    'candidates': list(candidates.values())}
+                    'candidates': sorted(candidates.values(),key=lambda x:order[x['event_id']])}
         if next_cursor in seen:
             raise RuntimeError('Repeated scanner cursor')
         seen.add(next_cursor)
