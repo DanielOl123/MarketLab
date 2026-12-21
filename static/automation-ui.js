@@ -15,11 +15,9 @@
     } catch { status.textContent = 'Automation status unavailable'; }
   }
   async function change(enabled) {
-    const secret = $('automationSecret').value;
-    $('automationSecret').value = '';
     try {
       const r = await fetch('/api/automation/settings', {method:'POST',
-        headers:{'Content-Type':'application/json','X-Automation-Secret':secret},
+        headers:{'Content-Type':'application/json'},
         body:JSON.stringify({enabled})});
       if (!r.ok) throw Error();
       await refresh();
