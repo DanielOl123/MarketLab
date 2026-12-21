@@ -1595,12 +1595,11 @@ def automation_status():
     db = shared_store()
     return {'enabled': db.get('marketlab:automation:enabled') == '1',
             'telegram_configured': bool((os.getenv('MARKETLAB_TELEGRAM_BOT_TOKEN') or os.getenv('TELEGRAM_BOT_TOK')) and (os.getenv('MARKETLAB_TELEGRAM_CHAT_ID') or os.getenv('TELEGRAM_CHAT_ID'))),
-            'scheduler_configured': bool(os.getenv('QSTASH_TOKEN') and os.getenv('MARKETLAB_AUTOMATION_SECRET')),
+            'scheduler_configured': bool(os.getenv('QSTASH_TOKEN') and os.getenv('QSTASH_CURRENT_SIGNING_KEY')),
             'interval_minutes': 30, 'remaining_percent': 10}
 
 @app.post('/api/automation/settings')
 def automation_settings(request: Request, data: dict):
-    automation_authorized(request)
     if type(data.get('enabled')) is not bool:
         raise HTTPException(400, 'Invalid enabled setting')
     shared_store().set('marketlab:automation:enabled', '1' if data['enabled'] else '0')
