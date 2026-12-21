@@ -37,6 +37,7 @@ def run_cycle(db, *, schedule=True, clock=time.time):
     if not active(): return {'stopped':True}
     db.set('marketlab:automation:stage','scanning')
     result = scan(db, clock=clock)
+    if result.get('stopped') or not active(): return {'stopped':True}
     db.set('marketlab:automation:stage','filtering')
     sent = 0
     scheduled = 0
