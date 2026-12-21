@@ -1564,4 +1564,44 @@ def shared_settings_write(data:dict):
         return {'ok':True}
     except RedisError:raise HTTPException(503,'Shared settings unavailable')
 
+# Automation endpoints are disabled by default, including in public mode.
+def automation_authorized(request: Request):
+    expected = os.getenv('MARKETLAB_AUTOMATION_SECRET', '')
+    supplied = request.headers.get('x-automation-secret', '')
+    if len(expected) < 32 or not secrets.compare_digest(expected.encode(), supplied.encode()):
+        raise HTTPException(403, 'Automation access denied')
+
+@app.post('/api/automation/scan')
+@app.post('/api/automation/recheck')
+def automation_run(request: Request, data: dict):
+    automation_authorized(request)
+    db = shared_store()
+    if db.get('marketlab:automation:enabled') != '1':
+        return {'enabled': False}
+    from automation_scheduler import run_cycle
+    lock = db.lock('marketlab:automation:scan-lock', timeout=900, blocking_timeout=0)
+    if not lock.acquire():
+        raise HTTPException(503, 'Automation scan busy')
+    try:
+        return run_cycle(db, schedule=request.url.path.endswith('/scan'))
+    finally:
+        try: lock.release()
+        except RedisError: pass
+
+@app.get('/api/automation/status')
+def automation_status():
+    db = shared_store()
+    return {'enabled': db.get('marketlab:automation:enabled') == '1',
+            'telegram_configured': bool(os.getenv('MARKETLAB_TELEGRAM_BOT_TOKEN') and os.getenv('MARKETLAB_TELEGRAM_CHAT_ID')),
+            'scheduler_configured': bool(os.getenv('QSTASH_TOKEN') and os.getenv('MARKETLAB_AUTOMATION_SECRET')),
+            'interval_minutes': 30, 'remaining_percent': 10}
+
+@app.post('/api/automation/settings')
+def automation_settings(request: Request, data: dict):
+    automation_authorized(request)
+    if type(data.get('enabled')) is not bool:
+        raise HTTPException(400, 'Invalid enabled setting')
+    shared_store().set('marketlab:automation:enabled', '1' if data['enabled'] else '0')
+    return {'enabled': data['enabled']}
+
 app.mount('/',StaticFiles(directory=Path(__file__).parent/'static',html=True),name='static')
