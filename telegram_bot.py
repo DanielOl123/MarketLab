@@ -23,7 +23,7 @@ def format_signal(signal, now=None):
         text += '\n\n' + url
     return text
 
-def send_signal(db, signal, *, now=None, post=requests.post):
+def send_signal(db, signal, *, now=None, post=requests.post, dedup=True):
     now = time.time() if now is None else now
     if not signal['due_at'] <= now < signal['end_at']:
         return 'outside_window'
@@ -36,6 +36,8 @@ def send_signal(db, signal, *, now=None, post=requests.post):
     claim = 'pending:' + secrets.token_hex(16)
     # Keep uncertain deliveries claimed until after event end to avoid duplicate messages.
     ttl = max(86400, int(signal['end_at'] - now) + 86400)
+    if not dedup:
+        key += ':' + secrets.token_hex(16)
     if not db.set(key, claim, nx=True, ex=ttl):
         return 'duplicate_or_pending'
     try:
