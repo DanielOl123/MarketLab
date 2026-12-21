@@ -13,9 +13,16 @@ def load_config(db):
     if not raw:
         raise ValueError('Save Polymarket filters in Market Lab first')
     saved = json.loads(raw)
-    # Sorting is presentation only; use chronological pagination for exhaustive scanning.
-    return discovery_config(json.dumps({'filters': saved['filters'],
-        'sort': 'end_priority', 'direction': 'asc'}), 'polymarket')
+    filters = {}
+    for key, value in saved['filters'].items():
+        if key == 'category':
+            filters[key] = value
+        elif key == 'price':
+            filters[key] = [float(v) for v in value]
+        else:
+            filters[key] = float(value)
+    return discovery_config(json.dumps({'filters': filters,
+        'sort': 'volume', 'direction': 'desc'}), 'polymarket')
 
 def notification_window(start, end, now, fraction=0.1):
     if not 0 < fraction <= 1:
@@ -28,11 +35,6 @@ def notification_window(start, end, now, fraction=0.1):
 def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
     db = db if db is not None else shared_store()
     config = load_config(db)
-    # The existing end-priority matcher defaults to a one-day horizon.
-    # For no explicit end filter, use a neutral sort instead.
-    if 'end' not in config['filters']:
-        config = discovery_config(json.dumps({'filters': config['filters'],
-            'sort': 'volume', 'direction': 'desc'}), 'polymarket')
     cursor = ''
     seen = set()
     candidates = {}
