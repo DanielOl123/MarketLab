@@ -16,6 +16,7 @@
       $('autoDelay').checked=s.delay;
       $('autoDedup').checked=s.dedup;
       $('autoIndependent').hidden=s.sync!=='independent';
+      $('autoFilters').value=JSON.stringify(s.filters||{},null,2);
       $('automationEnable').disabled = s.enabled || !s.telegram_configured || !s.scheduler_configured;
       $('automationDisable').disabled = !s.enabled;
     } catch { status.textContent = 'Automation status unavailable'; }
