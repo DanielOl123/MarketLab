@@ -1579,12 +1579,10 @@ async def automation_run(request: Request, data: dict):
     db = shared_store()
     from automation_preferences import preferences
     prefs = preferences(db)
-    if request.url.path.endswith('/scan'):
-        slot = int(time.time()) // (prefs['interval_minutes']*60)
-        if not db.set('marketlab:automation:slot:'+str(prefs['interval_minutes'])+':'+str(slot),'1',nx=True,ex=7200):
-            return {'skipped':True}
     if db.get('marketlab:automation:enabled') != '1':
         return {'enabled': False}
+    if request.url.path.endswith('/scan') and (int(time.time())//60)%prefs['interval_minutes'] >= 5:
+        return {'skipped':True}
     from automation_scheduler import run_cycle
     lock = db.lock('marketlab:automation:scan-lock', timeout=900, blocking_timeout=0)
     if not lock.acquire():
@@ -1602,13 +1600,20 @@ def automation_status():
     return {'enabled': db.get('marketlab:automation:enabled') == '1',
             'telegram_configured': bool((os.getenv('MARKETLAB_TELEGRAM_BOT_TOKEN') or os.getenv('TELEGRAM_BOT_TOK')) and (os.getenv('MARKETLAB_TELEGRAM_CHAT_ID') or os.getenv('TELEGRAM_CHAT_ID'))),
             'scheduler_configured': bool(os.getenv('QSTASH_TOKEN') and os.getenv('QSTASH_CURRENT_SIGNING_KEY')),
+            'filters': json.loads(db.get('marketlab:automation:filters') or '{}').get('filters',{}),
             **__import__('automation_preferences').preferences(db)}
 
 @app.post('/api/automation/settings')
 def automation_settings(request: Request, data: dict):
     if type(data.get('enabled')) is not bool:
         raise HTTPException(400, 'Invalid enabled setting')
-    shared_store().set('marketlab:automation:enabled', '1' if data['enabled'] else '0')
+    db=shared_store()
+    from automation_preferences import preferences, current_filters, FILTER_KEY
+    if data['enabled'] and preferences(db)['sync']!='auto' and not db.get(FILTER_KEY):
+        raw=current_filters(db)
+        if not raw: raise HTTPException(400,'Save search filters first')
+        db.set(FILTER_KEY,raw)
+    db.set('marketlab:automation:enabled', '1' if data['enabled'] else '0')
     return {'enabled': data['enabled']}
 
 @app.post('/api/automation/preferences')
