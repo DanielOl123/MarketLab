@@ -42,6 +42,7 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
     candidates = {}
     events = {}
     scanned = 0
+    reported = 0
     for page in range(max_pages):
         now = clock()
         items, next_cursor, count = poly_discovery_page('', config, cursor, now)
@@ -62,6 +63,9 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
                         'question': contract['question'], 'outcome': pos.get('outcome'),
                         'price': pos.get('price'), 'url': pos.get('market_url'),
                         'start_source': metrics.get('start_source'), **window}
+        if not next_cursor or clock()-reported>=5:
+            db.hset('marketlab:automation:progress',mapping={'scanned':scanned,'events':len(events),'positions':len({p['id'] for e in events.values() for c in e['contracts'] for p in c['positions']}),'pages':page+1})
+            reported=clock()
         if not next_cursor:
             ordered=discovery_sort(events.values(),config) if not config.get('api_order') else list(events.values())
             raw_sort=db.hget(SETTINGS_KEY,'ml4-resultSortPreferences')
