@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='92')
+app=FastAPI(title='MarketLab',version='93')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -1619,7 +1619,8 @@ async def automation_run(request: Request, data: dict):
         return {'skipped':True}
     try:
         from automation_scheduler import run_cycle
-    except Exception:
+    except Exception as exc:
+        db.hset('marketlab:automation:progress',mapping={'error':type(exc).__name__,'finished':time.time()})
         db.set('marketlab:automation:stage','error')
         raise
     lock = db.lock('marketlab:automation:scan-lock', timeout=900, blocking_timeout=0)
@@ -1628,8 +1629,11 @@ async def automation_run(request: Request, data: dict):
     try:
         from starlette.concurrency import run_in_threadpool
         db.set('marketlab:automation:worker_started',db.get('marketlab:automation:started') or '')
+        db.delete('marketlab:automation:progress')
+        db.hset('marketlab:automation:progress',mapping={'started':time.time(),'scanned':0,'events':0,'positions':0,'pages':0,'sent':0,'scheduled':0})
         db.set('marketlab:automation:stage','scanning')
         result=await run_in_threadpool(run_cycle, db, schedule=request.url.path.endswith('/scan'))
+        db.hset('marketlab:automation:progress','finished',time.time())
         db.set('marketlab:automation:stage','waiting')
         return result
     except Exception:
@@ -1651,7 +1655,7 @@ def automation_status():
     if not enabled: stage='stopping' if running else 'inactive'
     elif running and stage not in ('scanning','filtering','sending','scheduling'): stage='scanning'
     elif not running and stage in ('scanning','filtering','sending','scheduling'): stage='error'
-    return {'stage':stage,'next_scan_at':(int(now)//interval+1)*interval, 'enabled': enabled, 'session_started_at':float(db.get('marketlab:automation:started') or 0) if enabled else 0,'server_time':time.time(), 'worker_running':bool(db.exists('marketlab:automation:scan-lock')), 'worker_started':db.get('marketlab:automation:worker_started'),
+    return {'progress':db.hgetall('marketlab:automation:progress'),'stage':stage,'next_scan_at':(int(now)//interval+1)*interval, 'enabled': enabled, 'session_started_at':float(db.get('marketlab:automation:started') or 0) if enabled else 0,'server_time':time.time(), 'worker_running':bool(db.exists('marketlab:automation:scan-lock')), 'worker_started':db.get('marketlab:automation:worker_started'),
             'telegram_configured': bool((os.getenv('MARKETLAB_TELEGRAM_BOT_TOKEN') or os.getenv('TELEGRAM_BOT_TOK')) and (os.getenv('MARKETLAB_TELEGRAM_CHAT_ID') or os.getenv('TELEGRAM_CHAT_ID'))),
             'scheduler_configured': bool(os.getenv('QSTASH_TOKEN') and os.getenv('QSTASH_CURRENT_SIGNING_KEY')),
             'filters': json.loads(db.get('marketlab:automation:filters') or '{}').get('filters',{}),
