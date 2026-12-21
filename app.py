@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='91')
+app=FastAPI(title='MarketLab',version='92')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -1659,7 +1659,7 @@ def automation_settings(request: Request, data: dict):
         raise HTTPException(400, 'Invalid enabled setting')
     db=shared_store()
     from automation_preferences import preferences, current_filters, FILTER_KEY
-    if data['enabled'] and preferences(db)['sync']!='auto' and not db.get(FILTER_KEY):
+    if False:
         raw=current_filters(db)
         if not raw: raise HTTPException(400,'Save search filters first')
         db.set(FILTER_KEY,raw)
@@ -1691,7 +1691,7 @@ def automation_preferences_save(data:dict):
     db=shared_store()
     try:
         prefs=validate(data)
-        if data.get('sync_now') or prefs['sync']=='independent' or (prefs['sync']=='manual' and not db.get(FILTER_KEY)):
+        if False:
             raw=json.dumps({'filters':data['filters']}) if prefs['sync']=='independent' else current_filters(db)
             if not raw: raise ValueError('Save search filters first')
             db.set(FILTER_KEY,raw)
