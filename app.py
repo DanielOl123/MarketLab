@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='87')
+app=FastAPI(title='MarketLab',version='88')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -1597,7 +1597,9 @@ async def automation_run(request: Request, data: dict):
 @app.get('/api/automation/status')
 def automation_status():
     db = shared_store()
-    return {'enabled': db.get('marketlab:automation:enabled') == '1',
+    enabled=db.get('marketlab:automation:enabled')=='1'
+    if enabled: db.set('marketlab:automation:started',str(time.time()),nx=True)
+    return {'enabled': enabled, 'session_started_at':float(db.get('marketlab:automation:started') or 0) if enabled else 0,'server_time':time.time(),
             'telegram_configured': bool((os.getenv('MARKETLAB_TELEGRAM_BOT_TOKEN') or os.getenv('TELEGRAM_BOT_TOK')) and (os.getenv('MARKETLAB_TELEGRAM_CHAT_ID') or os.getenv('TELEGRAM_CHAT_ID'))),
             'scheduler_configured': bool(os.getenv('QSTASH_TOKEN') and os.getenv('QSTASH_CURRENT_SIGNING_KEY')),
             'filters': json.loads(db.get('marketlab:automation:filters') or '{}').get('filters',{}),
@@ -1613,7 +1615,11 @@ def automation_settings(request: Request, data: dict):
         raw=current_filters(db)
         if not raw: raise HTTPException(400,'Save search filters first')
         db.set(FILTER_KEY,raw)
-    db.set('marketlab:automation:enabled', '1' if data['enabled'] else '0')
+    with db.pipeline() as p:
+        if data['enabled']: p.set('marketlab:automation:started',str(time.time()),nx=True)
+        else: p.delete('marketlab:automation:started')
+        p.set('marketlab:automation:enabled','1' if data['enabled'] else '0')
+        p.execute()
     return {'enabled': data['enabled']}
 
 @app.post('/api/automation/preferences')
