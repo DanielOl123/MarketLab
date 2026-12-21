@@ -1,7 +1,7 @@
 name: Automation tests
 on:
   push:
-    branches: [automation-bot]
+    branches: [automation-bot, automation-settings]
   pull_request:
 permissions:
   contents: read
