@@ -39,6 +39,7 @@ def run_cycle(db, *, schedule=True, clock=time.time):
     result = scan(db, clock=clock)
     db.set('marketlab:automation:stage','filtering')
     sent = 0
+    scheduled = 0
     slots = set()
     for signal in result['candidates']:
         if not active(): break
@@ -46,6 +47,7 @@ def run_cycle(db, *, schedule=True, clock=time.time):
         if signal['due_at'] <= now < signal['end_at']:
             db.set('marketlab:automation:stage','sending')
             sent += send_signal(db, signal, now=now, dedup=prefs['dedup']) == 'sent'
+            db.hset('marketlab:automation:progress','sent',sent)
         elif schedule and prefs['delay'] and now < signal['due_at'] < now + prefs['interval_minutes']*60:
             slot = math.ceil(signal['due_at'])
             if slot >= signal['end_at']:
@@ -55,4 +57,6 @@ def run_cycle(db, *, schedule=True, clock=time.time):
         if not active(): break
         db.set('marketlab:automation:stage','scheduling')
         publish_recheck(slot, now=clock())
+        scheduled += 1
+        db.hset('marketlab:automation:progress','scheduled',scheduled)
     return {'scanned': result['scanned'], 'sent': sent, 'scheduled_slots': len(slots)}
