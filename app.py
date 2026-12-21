@@ -1592,7 +1592,7 @@ def automation_run(request: Request, data: dict):
 def automation_status():
     db = shared_store()
     return {'enabled': db.get('marketlab:automation:enabled') == '1',
-            'telegram_configured': bool(os.getenv('MARKETLAB_TELEGRAM_BOT_TOKEN') and os.getenv('MARKETLAB_TELEGRAM_CHAT_ID')),
+            'telegram_configured': bool((os.getenv('MARKETLAB_TELEGRAM_BOT_TOKEN') or os.getenv('TELEGRAM_BOT_TOK')) and (os.getenv('MARKETLAB_TELEGRAM_CHAT_ID') or os.getenv('TELEGRAM_CHAT_ID'))),
             'scheduler_configured': bool(os.getenv('QSTASH_TOKEN') and os.getenv('MARKETLAB_AUTOMATION_SECRET')),
             'interval_minutes': 30, 'remaining_percent': 10}
 
