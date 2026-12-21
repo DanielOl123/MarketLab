@@ -7,7 +7,7 @@ FILTER_KEY = 'marketlab:automation:filters'
 def preferences(db):
     raw = db.get(KEY)
     result=DEFAULTS | (json.loads(raw) if raw else {})
-    if result['sync']=='independent': result['sync']='manual'
+    result['sync']='auto'
     result.update(delay=True,dedup=True)
     return result
 
@@ -17,8 +17,7 @@ def validate(data):
         raise ValueError('Invalid interval')
     if type(result['remaining_percent']) is not int or not 1 <= result['remaining_percent'] <= 100:
         raise ValueError('Invalid percentage')
-    if result['sync'] not in ('auto','manual'):
-        raise ValueError('Invalid sync mode')
+    result['sync']='auto'
     if any(type(result[k]) is not bool for k in ('delay','dedup')):
         raise ValueError('Invalid switch')
     result.update(delay=True,dedup=True)
