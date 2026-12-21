@@ -1573,8 +1573,9 @@ def automation_authorized(request: Request):
 
 @app.post('/api/automation/scan')
 @app.post('/api/automation/recheck')
-def automation_run(request: Request, data: dict):
-    automation_authorized(request)
+async def automation_run(request: Request, data: dict):
+    from automation_auth import verify_qstash
+    verify_qstash(request, await request.body())
     db = shared_store()
     if db.get('marketlab:automation:enabled') != '1':
         return {'enabled': False}
@@ -1583,7 +1584,8 @@ def automation_run(request: Request, data: dict):
     if not lock.acquire():
         raise HTTPException(503, 'Automation scan busy')
     try:
-        return run_cycle(db, schedule=request.url.path.endswith('/scan'))
+        from starlette.concurrency import run_in_threadpool
+        return await run_in_threadpool(run_cycle, db, schedule=request.url.path.endswith('/scan'))
     finally:
         try: lock.release()
         except RedisError: pass
