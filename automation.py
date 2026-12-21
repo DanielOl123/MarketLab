@@ -8,8 +8,10 @@ FILTER_KEY = 'ml4-discovery-v2-polymarket'
 LEGACY_KEY = 'ml4-discovery-v1-polymarket'
 SETTINGS_KEY = 'marketlab:ui:v1'
 
-def load_config(db):
+def load_config(db, prefs=None):
     raw = db.hget(SETTINGS_KEY, FILTER_KEY) or db.hget(SETTINGS_KEY, LEGACY_KEY)
+    if prefs and prefs['sync'] != 'auto':
+        raw = db.get('marketlab:automation:filters')
     if not raw:
         raise ValueError('Save Polymarket filters in Market Lab first')
     saved = json.loads(raw)
@@ -34,7 +36,9 @@ def notification_window(start, end, now, fraction=0.1):
 
 def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
     db = db if db is not None else shared_store()
-    config = load_config(db)
+    from automation_preferences import preferences
+    prefs = preferences(db)
+    config = load_config(db, prefs)
     cursor = ''
     seen = set()
     candidates = {}
@@ -47,7 +51,7 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
             for contract in item['contracts']:
                 metrics = contract['discovery_metrics']
                 window = notification_window(discovery_time(metrics.get('start_date')),
-                    discovery_time(metrics.get('end_date')), clock())
+                    discovery_time(metrics.get('end_date')), clock(), prefs['remaining_percent']/100)
                 if window is None:
                     continue
                 for pos in contract['positions']:
