@@ -1,0 +1,46 @@
+"""Scheduler orchestration; call only from an authenticated worker endpoint."""
+import hashlib
+import math
+import os
+import time
+import requests
+from automation import scan
+from telegram_bot import send_signal
+
+def publish_recheck(due, *, now=None, post=requests.post):
+    now = time.time() if now is None else now
+    token = os.environ['QSTASH_TOKEN']
+    destination = os.environ['MARKETLAB_AUTOMATION_URL'].rstrip('/') + '/api/automation/recheck'
+    base = os.environ.get('QSTASH_URL', 'https://qstash-eu-central-1.upstash.io').rstrip('/')
+    # Batch candidates by second to limit messages and avoid one job per position.
+    slot = math.ceil(due)
+    dedup = hashlib.sha256(f'recheck:{slot}'.encode()).hexdigest()
+    try:
+        response = post(base + '/v2/publish/' + destination,
+            headers={'Authorization': 'Bearer ' + token,
+                     'Upstash-Not-Before': str(slot),
+                     'Upstash-Deduplication-Id': dedup,
+                     'Content-Type': 'application/json'},
+            json={'slot': slot}, timeout=(5, 15))
+        response.raise_for_status()
+    except requests.RequestException:
+        raise RuntimeError('QStash publish failed') from None
+    return slot
+
+def run_cycle(db, *, schedule=True, clock=time.time):
+    # A full fresh scan revalidates filters, prices and market status.
+    result = scan(db, clock=clock)
+    sent = 0
+    slots = set()
+    for signal in result['candidates']:
+        now = clock()
+        if signal['due_at'] <= now < signal['end_at']:
+            sent += send_signal(db, signal, now=now) == 'sent'
+        elif schedule and now < signal['due_at'] < now + 1800:
+            slot = math.ceil(signal['due_at'])
+            if slot >= signal['end_at']:
+                continue
+            slots.add(slot)
+    for slot in sorted(slots):
+        publish_recheck(slot, now=clock())
+    return {'scanned': result['scanned'], 'sent': sent, 'scheduled_slots': len(slots)}
