@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='93')
+app=FastAPI(title='MarketLab',version='94')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -1532,7 +1532,7 @@ from redis import Redis
 from redis.exceptions import RedisError
 
 _SHARED_KEY = 'marketlab:ui:v1'
-_SHARED_FIELDS = re.compile(r'(?:ml4-|ml6-c[a-z0-9]{1,24}-)(?:currentSource|currentMarket|marketsBySource|watch|resultSortPreferences|profilesMigrated|discovery-end48-migrated|discovery-v[12]-(?:kraken|polymarket|ibkr)|(?:profile-v1-(?:kraken|polymarket|ibkr)-)?(?:customPresets|paneHeights|indicators|lastMigrated|chartType|extraCharts|floatRects|floating|layout|chartViews))')
+_SHARED_FIELDS = re.compile(r'(?:ml4-|ml6-c[a-z0-9]{1,24}-)(?:automationSearchQuery|currentSource|currentMarket|marketsBySource|watch|resultSortPreferences|profilesMigrated|discovery-end48-migrated|discovery-v[12]-(?:kraken|polymarket|ibkr)|(?:profile-v1-(?:kraken|polymarket|ibkr)-)?(?:customPresets|paneHeights|indicators|lastMigrated|chartType|extraCharts|floatRects|floating|layout|chartViews))')
 def shared_store():
     url=os.getenv('MARKETLAB_SHARED_REDIS')
     if not url:raise HTTPException(503,'Shared settings unavailable')
