@@ -1,53 +1,8 @@
 'use strict';
-(() => {
-  const $ = id => document.getElementById(id);
-  const panel = $('automationPanel'), status = $('automationStatus');
-  async function refresh() {
-    try {
-      const r = await fetch('/api/automation/status', {cache:'no-store'});
-      if (!r.ok) throw Error();
-      const s = await r.json();
-      status.textContent = (s.enabled ? 'Enabled' : 'Disabled') +
-        ' · Telegram: ' + (s.telegram_configured ? 'Configured' : 'Not configured') +
-        ' · Scheduler credentials: ' + (s.scheduler_configured ? 'Configured' : 'Not configured');
-      $('autoInterval').value=s.interval_minutes;
-      $('autoPercent').value=s.remaining_percent;
-      $('autoSync').value=s.sync;
-      $('autoDelay').checked=s.delay;
-      $('autoDedup').checked=s.dedup;
-      $('autoIndependent').hidden=s.sync!=='independent';
-      $('autoFilters').value=JSON.stringify(s.filters||{},null,2);
-      $('automationEnable').disabled = s.enabled || !s.telegram_configured || !s.scheduler_configured;
-      $('automationDisable').disabled = !s.enabled;
-    } catch { status.textContent = 'Automation status unavailable'; }
-  }
-  async function change(enabled) {
-    try {
-      const r = await fetch('/api/automation/settings', {method:'POST',
-        headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({enabled})});
-      if (!r.ok) throw Error();
-      await refresh();
-    } catch { status.textContent = 'Change rejected or unavailable'; }
-  }
-  async function save(syncNow) {
-    try {
-      const data={interval_minutes:Number($('autoInterval').value),remaining_percent:Number($('autoPercent').value),sync:$('autoSync').value,delay:$('autoDelay').checked,dedup:$('autoDedup').checked,sync_now:syncNow};
-      if(data.sync==='independent') data.filters=JSON.parse($('autoFilters').value);
-      const r=await fetch('/api/automation/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-      if(!r.ok) throw Error((await r.json()).detail);
-      status.textContent='Settings saved';
-    } catch(e) {status.textContent='Save failed: '+e.message;}
-  }
-  $('autoSync').addEventListener('change',()=>{$('autoIndependent').hidden=$('autoSync').value!=='independent';});
-  $('autoSave').addEventListener('click',()=>save(false));
-  $('autoSyncNow').addEventListener('click',()=>save(true));
-  $('automationToggle').addEventListener('click', () => {
-    panel.hidden = !panel.hidden;
-    $('automationToggle').setAttribute('aria-expanded', String(!panel.hidden));
-    if (!panel.hidden) refresh();
-  });
-  $('automationRefresh').addEventListener('click', refresh);
-  $('automationEnable').addEventListener('click', () => change(true));
-  $('automationDisable').addEventListener('click', () => change(false));
-})();
+(()=>{const $=id=>document.getElementById(id),panel=$('automationPanel'),status=$('automationStatus');let started=0,offset=0,busy=false;
+function tick(){let n=started?Math.max(0,Math.floor(Date.now()/1000+offset-started)):0; $('autoUptime').textContent=[Math.floor(n/3600),Math.floor(n/60)%60,n%60].map((v,i)=>String(v).padStart(2,'0')+['h','m','s'][i]).join(' ');}
+function message(t){status.textContent=t;status.hidden=!t;}
+async function refresh(){if(busy)return;try{const r=await fetch('/api/automation/status',{cache:'no-store'});if(!r.ok)throw Error('Status unavailable');const s=await r.json();$('autoPower').checked=s.enabled;$('autoPower').disabled=!s.enabled&&(!s.telegram_configured||!s.scheduler_configured);$('autoInterval').value=s.interval_minutes;$('autoPercent').value=s.remaining_percent;$('autoSync').value=s.sync;$('autoSyncNow').hidden=s.sync!=='manual';started=s.enabled?s.session_started_at:0;offset=s.server_time-Date.now()/1000;tick();}catch(e){message(e.message);}}
+async function post(path,data){const r=await fetch('/api/automation/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!r.ok)throw Error((await r.json()).detail||'Request failed');}
+async function save(syncNow=false){if(busy)return;busy=true;try{await post('preferences',{interval_minutes:Number($('autoInterval').value),remaining_percent:Number($('autoPercent').value),sync:$('autoSync').value,delay:true,dedup:true,sync_now:syncNow});message(syncNow?'Filters synchronized':'');}catch(e){message(e.message);}finally{busy=false;await refresh();}}
+for(const id of ['autoInterval','autoPercent','autoSync'])$(id).addEventListener('change',()=>save());$('autoSyncNow').addEventListener('click',()=>save(true));$('autoPower').addEventListener('change',async()=>{if(busy)return;busy=true;try{await post('settings',{enabled:$('autoPower').checked});message('');}catch(e){message(e.message);}finally{busy=false;await refresh();}});$('automationToggle').addEventListener('click',()=>{panel.hidden=!panel.hidden;$('automationToggle').setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden)refresh();});setInterval(tick,1000);setInterval(()=>{if(!panel.hidden&&!panel.contains(document.activeElement))refresh();},15000);})();
