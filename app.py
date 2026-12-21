@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='88')
+app=FastAPI(title='MarketLab',version='89')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -1581,7 +1581,7 @@ async def automation_run(request: Request, data: dict):
     prefs = preferences(db)
     if db.get('marketlab:automation:enabled') != '1':
         return {'enabled': False}
-    if request.url.path.endswith('/scan') and (int(time.time())//60)%prefs['interval_minutes'] >= 5:
+    if request.url.path.endswith('/scan') and not data.get('immediate') and (int(time.time())//60)%prefs['interval_minutes'] >= 5:
         return {'skipped':True}
     from automation_scheduler import run_cycle
     lock = db.lock('marketlab:automation:scan-lock', timeout=900, blocking_timeout=0)
@@ -1589,6 +1589,7 @@ async def automation_run(request: Request, data: dict):
         raise HTTPException(503, 'Automation scan busy')
     try:
         from starlette.concurrency import run_in_threadpool
+        db.set('marketlab:automation:worker_started',db.get('marketlab:automation:started') or '')
         return await run_in_threadpool(run_cycle, db, schedule=request.url.path.endswith('/scan'))
     finally:
         try: lock.release()
@@ -1599,7 +1600,7 @@ def automation_status():
     db = shared_store()
     enabled=db.get('marketlab:automation:enabled')=='1'
     if enabled: db.set('marketlab:automation:started',str(time.time()),nx=True)
-    return {'enabled': enabled, 'session_started_at':float(db.get('marketlab:automation:started') or 0) if enabled else 0,'server_time':time.time(),
+    return {'enabled': enabled, 'session_started_at':float(db.get('marketlab:automation:started') or 0) if enabled else 0,'server_time':time.time(), 'worker_running':bool(db.exists('marketlab:automation:scan-lock')), 'worker_started':db.get('marketlab:automation:worker_started'),
             'telegram_configured': bool((os.getenv('MARKETLAB_TELEGRAM_BOT_TOKEN') or os.getenv('TELEGRAM_BOT_TOK')) and (os.getenv('MARKETLAB_TELEGRAM_CHAT_ID') or os.getenv('TELEGRAM_CHAT_ID'))),
             'scheduler_configured': bool(os.getenv('QSTASH_TOKEN') and os.getenv('QSTASH_CURRENT_SIGNING_KEY')),
             'filters': json.loads(db.get('marketlab:automation:filters') or '{}').get('filters',{}),
@@ -1615,11 +1616,23 @@ def automation_settings(request: Request, data: dict):
         raw=current_filters(db)
         if not raw: raise HTTPException(400,'Save search filters first')
         db.set(FILTER_KEY,raw)
+    was_enabled=db.get('marketlab:automation:enabled')=='1'
     with db.pipeline() as p:
         if data['enabled']: p.set('marketlab:automation:started',str(time.time()),nx=True)
         else: p.delete('marketlab:automation:started')
         p.set('marketlab:automation:enabled','1' if data['enabled'] else '0')
         p.execute()
+    if data['enabled'] and not was_enabled:
+        try:
+            import requests
+            base=os.environ['QSTASH_URL'].rstrip('/')
+            target=os.environ['MARKETLAB_AUTOMATION_URL'].rstrip('/')+'/api/automation/scan'
+            response=requests.post(base+'/v2/publish/'+target,headers={'Authorization':'Bearer '+os.environ['QSTASH_TOKEN']},json={'immediate':True},timeout=(5,10))
+            response.raise_for_status()
+        except Exception:
+            db.delete('marketlab:automation:started')
+            db.set('marketlab:automation:enabled','0')
+            raise HTTPException(503,'Immediate scan could not be queued')
     return {'enabled': data['enabled']}
 
 @app.post('/api/automation/preferences')
