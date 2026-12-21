@@ -1097,7 +1097,13 @@ def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1,include_cate
             if len(_poly_page_cache)>=32:_poly_page_cache.pop(next(iter(_poly_page_cache)))
             _poly_page_cache[key]=(time.monotonic(),result)
     if search_id and background_tasks is not None and re.fullmatch(r'[a-zA-Z0-9-]{16,64}',search_id):
-        background_tasks.add_task(collect_manual_search,search_id,q,filters,cursor,result)
+        try:
+            from manual_automation import collect, notify
+            db=shared_store()
+            state=collect(db,search_id,q,filters,cursor,result)
+            if state:background_tasks.add_task(notify,db,state)
+        except Exception:
+            log.exception('Manual search automation collection failed')
     return result
 
 def collect_manual_search(search_id,q,filters,cursor,result):
@@ -1692,19 +1698,6 @@ def automation_settings(request: Request, data: dict):
         else: p.delete('marketlab:automation:started')
         p.set('marketlab:automation:enabled','1' if data['enabled'] else '0')
         p.execute()
-    if data['enabled'] and not was_enabled:
-        db.set('marketlab:automation:stage','starting')
-        try:
-            import requests
-            base=os.environ['QSTASH_URL'].rstrip('/')
-            target=os.environ['MARKETLAB_AUTOMATION_URL'].rstrip('/')+'/api/automation/scan'
-            response=requests.post(base+'/v2/publish/'+target,headers={'Authorization':'Bearer '+os.environ['QSTASH_TOKEN']},json={'immediate':True},timeout=(5,10))
-            response.raise_for_status()
-        except Exception:
-            db.delete('marketlab:automation:started')
-            db.set('marketlab:automation:enabled','0')
-            reconcile_automation_schedule(db,False,preferences(db)['interval_minutes'])
-            raise HTTPException(503,'Immediate scan could not be queued')
     return {'enabled': data['enabled']}
 
 @app.post('/api/automation/preferences')
