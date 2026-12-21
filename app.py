@@ -3,12 +3,13 @@ from pathlib import Path
 from datetime import datetime, timezone
 from functools import lru_cache
 import requests
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, BackgroundTasks
+import re
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='94')
+app=FastAPI(title='MarketLab',version='95')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -1077,21 +1078,34 @@ def discovery_memory_delay():
 
 
 @app.get('/api/polymarket/discover')
-def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1,include_categories:bool=False):
+def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1,include_categories:bool=False,search_id:str='',background_tasks:BackgroundTasks=None):
     global _poly_last_scan
     with _poly_discovery_lock:
         key=(q,filters,cursor,batch,include_categories)
         now=time.monotonic()
         cached=_poly_page_cache.get(key)
-        if cached and now-cached[0]<30:return cached[1]
-        wait=0.65-(now-_poly_last_scan)
-        if wait>0:time.sleep(wait)
-        try:result=_discover_poly_page(q,filters,cursor,batch,include_categories)
-        finally:_poly_last_scan=time.monotonic()
-        # Bounded cache, shared by visitors; no unbounded memory growth.
-        if len(_poly_page_cache)>=32:_poly_page_cache.pop(next(iter(_poly_page_cache)))
-        _poly_page_cache[key]=(time.monotonic(),result)
-        return result
+        if cached and now-cached[0]<30:
+            result=cached[1]
+        else:
+            result=None
+        if result is None:
+            wait=0.65-(now-_poly_last_scan)
+            if wait>0:time.sleep(wait)
+            try:result=_discover_poly_page(q,filters,cursor,batch,include_categories)
+            finally:_poly_last_scan=time.monotonic()
+            # Bounded cache, shared by visitors; no unbounded memory growth.
+            if len(_poly_page_cache)>=32:_poly_page_cache.pop(next(iter(_poly_page_cache)))
+            _poly_page_cache[key]=(time.monotonic(),result)
+    if search_id and background_tasks is not None and re.fullmatch(r'[a-zA-Z0-9-]{16,64}',search_id):
+        background_tasks.add_task(collect_manual_search,search_id,q,filters,cursor,result)
+    return result
+
+def collect_manual_search(search_id,q,filters,cursor,result):
+    try:
+        from manual_automation import collect
+        collect(shared_store(),search_id,q,filters,cursor,result)
+    except Exception:
+        log.exception('Manual search automation failed')
 
 def _discover_poly_page(q,filters,cursor,batch,include_categories):
     config=discovery_config(filters,'polymarket')
