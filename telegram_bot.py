@@ -46,6 +46,9 @@ def send_signal(db, signal, *, now=None, post=requests.post, dedup=True):
     key = 'marketlab:automation:delivery:' + digest
     if signal.get('contracts'):
         key += ':event'
+    message = format_signal(signal, now)
+    if len(message.encode('utf-16-le'))//2 > 4096:
+        raise TelegramDeliveryError('Event snapshot exceeds Telegram message limit')
     claim = 'pending:' + secrets.token_hex(16)
     # Keep uncertain deliveries claimed until after event end to avoid duplicate messages.
     ttl = max(86400, int(signal['end_at'] - now) + 86400)
@@ -55,7 +58,7 @@ def send_signal(db, signal, *, now=None, post=requests.post, dedup=True):
         return 'duplicate_or_pending'
     try:
         response = post(f'https://api.telegram.org/bot{token}/sendMessage',
-            json={'chat_id': chat, 'text': format_signal(signal, now),
+            json={'chat_id': chat, 'text': message,
                   'link_preview_options': {'is_disabled': True}}, timeout=(5, 15))
         payload = response.json()
     except (requests.RequestException, ValueError):
