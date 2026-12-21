@@ -18,8 +18,8 @@ def format_event(signal, now):
     def money(v):
         if not isinstance(v,(int,float)):return '—'
         for n,s in ((1e9,'B'),(1e6,'M'),(1e3,'K')):
-            if abs(v)>=n:return 'f'{v/n:.1f}'.rstrip('0').rstrip('.')+s
-        return '$+num(v)
+            if abs(v)>=n:return chr(36)+f'{v/n:.1f}'.rstrip('0').rstrip('.')+s
+        return chr(36)+num(v)
     def end_label(v):
         try:
             d=datetime.fromisoformat(v.replace('Z','+00:00')).astimezone(tz)
