@@ -1577,6 +1577,12 @@ async def automation_run(request: Request, data: dict):
     from automation_auth import verify_qstash
     verify_qstash(request, await request.body())
     db = shared_store()
+    from automation_preferences import preferences
+    prefs = preferences(db)
+    if request.url.path.endswith('/scan'):
+        slot = int(time.time()) // (prefs['interval_minutes']*60)
+        if not db.set('marketlab:automation:slot:'+str(prefs['interval_minutes'])+':'+str(slot),'1',nx=True,ex=7200):
+            return {'skipped':True}
     if db.get('marketlab:automation:enabled') != '1':
         return {'enabled': False}
     from automation_scheduler import run_cycle
@@ -1596,7 +1602,7 @@ def automation_status():
     return {'enabled': db.get('marketlab:automation:enabled') == '1',
             'telegram_configured': bool((os.getenv('MARKETLAB_TELEGRAM_BOT_TOKEN') or os.getenv('TELEGRAM_BOT_TOK')) and (os.getenv('MARKETLAB_TELEGRAM_CHAT_ID') or os.getenv('TELEGRAM_CHAT_ID'))),
             'scheduler_configured': bool(os.getenv('QSTASH_TOKEN') and os.getenv('QSTASH_CURRENT_SIGNING_KEY')),
-            'interval_minutes': 30, 'remaining_percent': 10}
+            **__import__('automation_preferences').preferences(db)}
 
 @app.post('/api/automation/settings')
 def automation_settings(request: Request, data: dict):
@@ -1604,5 +1610,19 @@ def automation_settings(request: Request, data: dict):
         raise HTTPException(400, 'Invalid enabled setting')
     shared_store().set('marketlab:automation:enabled', '1' if data['enabled'] else '0')
     return {'enabled': data['enabled']}
+
+@app.post('/api/automation/preferences')
+def automation_preferences_save(data:dict):
+    from automation_preferences import validate, KEY, FILTER_KEY, current_filters
+    db=shared_store()
+    try:
+        prefs=validate(data)
+        if data.get('sync_now') or prefs['sync']=='independent':
+            raw=json.dumps({'filters':data['filters']}) if prefs['sync']=='independent' else current_filters(db)
+            if not raw: raise ValueError('Save search filters first')
+            db.set(FILTER_KEY,raw)
+        db.set(KEY,json.dumps(prefs))
+        return prefs
+    except (ValueError,KeyError,TypeError) as exc:raise HTTPException(400,str(exc))
 
 app.mount('/',StaticFiles(directory=Path(__file__).parent/'static',html=True),name='static')
