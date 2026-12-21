@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='90')
+app=FastAPI(title='MarketLab',version='91')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -1571,6 +1571,36 @@ def automation_authorized(request: Request):
     if len(expected) < 32 or not secrets.compare_digest(expected.encode(), supplied.encode()):
         raise HTTPException(403, 'Automation access denied')
 
+def sync_automation_schedule(enabled, interval):
+    """Reconcile only schedules targeting this application's scan endpoint."""
+    base=os.environ['QSTASH_URL'].rstrip('/')
+    target=os.environ['MARKETLAB_AUTOMATION_URL'].rstrip('/')+'/api/automation/scan'
+    headers={'Authorization':'Bearer '+os.environ['QSTASH_TOKEN']}
+    cron='0 * * * *' if interval==60 else f'*/{interval} * * * *'
+    def call(method,path,**kwargs):
+        response=requests.request(method,base+path,headers=headers | kwargs.pop('headers',{}),timeout=(5,15),**kwargs)
+        response.raise_for_status()
+        return response
+    schedules=call('GET','/v2/schedules').json()
+    matching=[x for x in schedules if x.get('destination')==target and not x.get('isPaused')]
+    keep=next((x for x in matching if x.get('cron')==cron),None) if enabled else None
+    if enabled and keep is None:
+        created=call('POST','/v2/schedules/'+target,headers={'Upstash-Cron':cron,'Content-Type':'application/json'},data='{}').json()
+        keep={'scheduleId':created['scheduleId']}
+    for item in matching:
+        if keep is None or item['scheduleId']!=keep['scheduleId']:
+            call('DELETE','/v2/schedules/'+item['scheduleId'])
+    return keep['scheduleId'] if keep else None
+
+def reconcile_automation_schedule(db, enabled, interval):
+    try:
+        schedule_id=sync_automation_schedule(enabled,interval)
+        db.set('marketlab:automation:schedule-sync',f'{int(enabled)}:{interval}')
+        return schedule_id
+    except Exception:
+        db.delete('marketlab:automation:schedule-sync')
+        raise HTTPException(503,'QStash schedule synchronization failed')
+
 @app.post('/api/automation/scan')
 @app.post('/api/automation/recheck')
 async def automation_run(request: Request, data: dict):
@@ -1579,7 +1609,11 @@ async def automation_run(request: Request, data: dict):
     db = shared_store()
     from automation_preferences import preferences
     prefs = preferences(db)
-    if db.get('marketlab:automation:enabled') != '1':
+    enabled=db.get('marketlab:automation:enabled') == '1'
+    if db.get('marketlab:automation:schedule-sync') != f"{int(enabled)}:{prefs['interval_minutes']}":
+        from starlette.concurrency import run_in_threadpool
+        await run_in_threadpool(reconcile_automation_schedule,db,enabled,prefs['interval_minutes'])
+    if not enabled:
         return {'enabled': False}
     if request.url.path.endswith('/scan') and not data.get('immediate') and (int(time.time())//60)%prefs['interval_minutes'] >= 5:
         return {'skipped':True}
@@ -1630,6 +1664,7 @@ def automation_settings(request: Request, data: dict):
         if not raw: raise HTTPException(400,'Save search filters first')
         db.set(FILTER_KEY,raw)
     was_enabled=db.get('marketlab:automation:enabled')=='1'
+    reconcile_automation_schedule(db,data['enabled'],preferences(db)['interval_minutes'])
     with db.pipeline() as p:
         if data['enabled']: p.set('marketlab:automation:started',str(time.time()),nx=True)
         else: p.delete('marketlab:automation:started')
@@ -1646,6 +1681,7 @@ def automation_settings(request: Request, data: dict):
         except Exception:
             db.delete('marketlab:automation:started')
             db.set('marketlab:automation:enabled','0')
+            reconcile_automation_schedule(db,False,preferences(db)['interval_minutes'])
             raise HTTPException(503,'Immediate scan could not be queued')
     return {'enabled': data['enabled']}
 
@@ -1659,6 +1695,7 @@ def automation_preferences_save(data:dict):
             raw=json.dumps({'filters':data['filters']}) if prefs['sync']=='independent' else current_filters(db)
             if not raw: raise ValueError('Save search filters first')
             db.set(FILTER_KEY,raw)
+        reconcile_automation_schedule(db,db.get('marketlab:automation:enabled')=='1',prefs['interval_minutes'])
         db.set(KEY,json.dumps(prefs))
         return prefs
     except (ValueError,KeyError,TypeError) as exc:raise HTTPException(400,str(exc))
