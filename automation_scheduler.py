@@ -31,10 +31,15 @@ def run_cycle(db, *, schedule=True, clock=time.time):
     # A full fresh scan revalidates filters, prices and market status.
     from automation_preferences import preferences
     prefs = preferences(db)
+    session=db.get('marketlab:automation:started')
+    def active():
+        return db.get('marketlab:automation:enabled')=='1' and db.get('marketlab:automation:started')==session
+    if not active(): return {'stopped':True}
     result = scan(db, clock=clock)
     sent = 0
     slots = set()
     for signal in result['candidates']:
+        if not active(): break
         now = clock()
         if signal['due_at'] <= now < signal['end_at']:
             sent += send_signal(db, signal, now=now, dedup=prefs['dedup']) == 'sent'
