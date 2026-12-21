@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='89')
+app=FastAPI(title='MarketLab',version='90')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -1590,7 +1590,13 @@ async def automation_run(request: Request, data: dict):
     try:
         from starlette.concurrency import run_in_threadpool
         db.set('marketlab:automation:worker_started',db.get('marketlab:automation:started') or '')
-        return await run_in_threadpool(run_cycle, db, schedule=request.url.path.endswith('/scan'))
+        db.set('marketlab:automation:stage','scanning')
+        result=await run_in_threadpool(run_cycle, db, schedule=request.url.path.endswith('/scan'))
+        db.set('marketlab:automation:stage','waiting')
+        return result
+    except Exception:
+        db.set('marketlab:automation:stage','error')
+        raise
     finally:
         try: lock.release()
         except RedisError: pass
@@ -1600,7 +1606,14 @@ def automation_status():
     db = shared_store()
     enabled=db.get('marketlab:automation:enabled')=='1'
     if enabled: db.set('marketlab:automation:started',str(time.time()),nx=True)
-    return {'enabled': enabled, 'session_started_at':float(db.get('marketlab:automation:started') or 0) if enabled else 0,'server_time':time.time(), 'worker_running':bool(db.exists('marketlab:automation:scan-lock')), 'worker_started':db.get('marketlab:automation:worker_started'),
+    running=bool(db.exists('marketlab:automation:scan-lock'))
+    now=time.time()
+    interval=__import__('automation_preferences').preferences(db)['interval_minutes']*60
+    stage=db.get('marketlab:automation:stage') or 'starting'
+    if not enabled: stage='stopping' if running else 'inactive'
+    elif running and stage not in ('scanning','filtering','sending','scheduling'): stage='scanning'
+    elif not running and stage in ('scanning','filtering','sending','scheduling'): stage='error'
+    return {'stage':stage,'next_scan_at':(int(now)//interval+1)*interval, 'enabled': enabled, 'session_started_at':float(db.get('marketlab:automation:started') or 0) if enabled else 0,'server_time':time.time(), 'worker_running':bool(db.exists('marketlab:automation:scan-lock')), 'worker_started':db.get('marketlab:automation:worker_started'),
             'telegram_configured': bool((os.getenv('MARKETLAB_TELEGRAM_BOT_TOKEN') or os.getenv('TELEGRAM_BOT_TOK')) and (os.getenv('MARKETLAB_TELEGRAM_CHAT_ID') or os.getenv('TELEGRAM_CHAT_ID'))),
             'scheduler_configured': bool(os.getenv('QSTASH_TOKEN') and os.getenv('QSTASH_CURRENT_SIGNING_KEY')),
             'filters': json.loads(db.get('marketlab:automation:filters') or '{}').get('filters',{}),
@@ -1623,6 +1636,7 @@ def automation_settings(request: Request, data: dict):
         p.set('marketlab:automation:enabled','1' if data['enabled'] else '0')
         p.execute()
     if data['enabled'] and not was_enabled:
+        db.set('marketlab:automation:stage','starting')
         try:
             import requests
             base=os.environ['QSTASH_URL'].rstrip('/')
