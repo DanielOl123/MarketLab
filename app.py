@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='0.9.85')
+app=FastAPI(title='MarketLab',version='86')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -1577,8 +1577,12 @@ async def automation_run(request: Request, data: dict):
     from automation_auth import verify_qstash
     verify_qstash(request, await request.body())
     db = shared_store()
+    from automation_preferences import preferences
+    prefs = preferences(db)
     if db.get('marketlab:automation:enabled') != '1':
         return {'enabled': False}
+    if request.url.path.endswith('/scan') and (int(time.time())//60)%prefs['interval_minutes'] >= 5:
+        return {'skipped':True}
     from automation_scheduler import run_cycle
     lock = db.lock('marketlab:automation:scan-lock', timeout=900, blocking_timeout=0)
     if not lock.acquire():
@@ -1596,13 +1600,34 @@ def automation_status():
     return {'enabled': db.get('marketlab:automation:enabled') == '1',
             'telegram_configured': bool((os.getenv('MARKETLAB_TELEGRAM_BOT_TOKEN') or os.getenv('TELEGRAM_BOT_TOK')) and (os.getenv('MARKETLAB_TELEGRAM_CHAT_ID') or os.getenv('TELEGRAM_CHAT_ID'))),
             'scheduler_configured': bool(os.getenv('QSTASH_TOKEN') and os.getenv('QSTASH_CURRENT_SIGNING_KEY')),
-            'interval_minutes': 30, 'remaining_percent': 10}
+            'filters': json.loads(db.get('marketlab:automation:filters') or '{}').get('filters',{}),
+            **__import__('automation_preferences').preferences(db)}
 
 @app.post('/api/automation/settings')
 def automation_settings(request: Request, data: dict):
     if type(data.get('enabled')) is not bool:
         raise HTTPException(400, 'Invalid enabled setting')
-    shared_store().set('marketlab:automation:enabled', '1' if data['enabled'] else '0')
+    db=shared_store()
+    from automation_preferences import preferences, current_filters, FILTER_KEY
+    if data['enabled'] and preferences(db)['sync']!='auto' and not db.get(FILTER_KEY):
+        raw=current_filters(db)
+        if not raw: raise HTTPException(400,'Save search filters first')
+        db.set(FILTER_KEY,raw)
+    db.set('marketlab:automation:enabled', '1' if data['enabled'] else '0')
     return {'enabled': data['enabled']}
+
+@app.post('/api/automation/preferences')
+def automation_preferences_save(data:dict):
+    from automation_preferences import validate, KEY, FILTER_KEY, current_filters
+    db=shared_store()
+    try:
+        prefs=validate(data)
+        if data.get('sync_now') or prefs['sync']=='independent' or (prefs['sync']=='manual' and not db.get(FILTER_KEY)):
+            raw=json.dumps({'filters':data['filters']}) if prefs['sync']=='independent' else current_filters(db)
+            if not raw: raise ValueError('Save search filters first')
+            db.set(FILTER_KEY,raw)
+        db.set(KEY,json.dumps(prefs))
+        return prefs
+    except (ValueError,KeyError,TypeError) as exc:raise HTTPException(400,str(exc))
 
 app.mount('/',StaticFiles(directory=Path(__file__).parent/'static',html=True),name='static')

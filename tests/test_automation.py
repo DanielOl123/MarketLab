@@ -14,11 +14,13 @@ class AutomationTests(unittest.TestCase):
 
     def test_saved_filters(self):
         db = Mock()
+        db.get.side_effect = lambda key: json.dumps({'sync':'auto'}) if key.endswith(':preferences') else None
         db.hget.return_value = json.dumps({'filters': {'price': [90, 99], 'end': 2}})
         self.assertEqual(load_config(db)['filters']['price'], [90, 99])
 
     def test_missing_filters(self):
         db = Mock()
+        db.get.side_effect = lambda key: json.dumps({'sync':'auto'}) if key.endswith(':preferences') else None
         db.hget.return_value = None
         with self.assertRaises(ValueError):
             load_config(db)
@@ -27,6 +29,7 @@ class AutomationTests(unittest.TestCase):
     @patch('automation.poly_market_discovery_page')
     def test_pagination(self, page, delay):
         db = Mock()
+        db.get.side_effect = lambda key: json.dumps({'sync':'auto'}) if key.endswith(':preferences') else None
         db.hget.return_value = json.dumps({'filters': {}})
         page.side_effect = [([], 'next', 100), ([], None, 25)]
         result = scan(db, clock=lambda: 50, sleep=lambda _: None)
@@ -37,6 +40,7 @@ class AutomationTests(unittest.TestCase):
     @patch('automation.poly_market_discovery_page', return_value=([], 'repeat', 100))
     def test_repeated_cursor(self, page):
         db = Mock()
+        db.get.side_effect = lambda key: json.dumps({'sync':'auto'}) if key.endswith(':preferences') else None
         db.hget.return_value = json.dumps({'filters': {}})
         with self.assertRaises(RuntimeError):
             scan(db, clock=lambda: 50, sleep=lambda _: None)

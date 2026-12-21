@@ -29,14 +29,16 @@ def publish_recheck(due, *, now=None, post=requests.post):
 
 def run_cycle(db, *, schedule=True, clock=time.time):
     # A full fresh scan revalidates filters, prices and market status.
+    from automation_preferences import preferences
+    prefs = preferences(db)
     result = scan(db, clock=clock)
     sent = 0
     slots = set()
     for signal in result['candidates']:
         now = clock()
         if signal['due_at'] <= now < signal['end_at']:
-            sent += send_signal(db, signal, now=now) == 'sent'
-        elif schedule and now < signal['due_at'] < now + 1800:
+            sent += send_signal(db, signal, now=now, dedup=prefs['dedup']) == 'sent'
+        elif schedule and prefs['delay'] and now < signal['due_at'] < now + prefs['interval_minutes']*60:
             slot = math.ceil(signal['due_at'])
             if slot >= signal['end_at']:
                 continue
