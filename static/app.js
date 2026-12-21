@@ -1,6 +1,6 @@
 'use strict';
 // Shared preferences are loaded before application initialization.
-const sharedKey=/^(?:ml4-|ml6-c[a-z0-9]{1,24}-)(?:currentSource|currentMarket|marketsBySource|watch|resultSortPreferences|profilesMigrated|discovery-end48-migrated|discovery-v[12]-(?:kraken|polymarket|ibkr)|(?:profile-v1-(?:kraken|polymarket|ibkr)-)?(?:customPresets|paneHeights|indicators|lastMigrated|chartType|extraCharts|floatRects|floating|layout|chartViews))$/;
+const sharedKey=/^(?:ml4-|ml6-c[a-z0-9]{1,24}-)(?:automationSearchQuery|currentSource|currentMarket|marketsBySource|watch|resultSortPreferences|profilesMigrated|discovery-end48-migrated|discovery-v[12]-(?:kraken|polymarket|ibkr)|(?:profile-v1-(?:kraken|polymarket|ibkr)-)?(?:customPresets|paneHeights|indicators|lastMigrated|chartType|extraCharts|floatRects|floating|layout|chartViews))$/;
 let sharedPending={},sharedTimer,sharedBusy=false;
 function localShared(){const out={};try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(sharedKey.test(k))out[k]=JSON.parse(localStorage.getItem(k))}}catch{}return out}
 async function sharedPost(settings,seed=false){const r=await fetch('/api/shared-settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings,seed}),keepalive:JSON.stringify(settings).length<50000});if(!r.ok)throw Error('Shared settings unavailable')}
@@ -296,6 +296,7 @@ function showDiscoveryEvents(items,config,payload,rendered){
  root.hidden=!ordered.length||!$('polyPositions').hidden;
 }
 async function searchPolyDiscovery(q,gen){
+ rawStore('automationSearchQuery',q||'');
  let payload;try{payload=discoveryPayload();if(q)payload=JSON.stringify({...JSON.parse(payload),api_order:false})}catch(e){status(e.message,true);return}
  const config=JSON.parse(payload),eventPayload=payload;
  $('resultSort').hidden=true;resultSortContext=null;const found=new Map(),seen=new Set(),rendered=new Map();let cursor='',scanned=0,first=true;const controller=new AbortController();discoveryController=controller;setDiscoveryRunning(true);$('results').hidden=true;$('results').replaceChildren();status('Searching…');
