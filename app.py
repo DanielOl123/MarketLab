@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='102')
+app=FastAPI(title='MarketLab',version='103')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -1680,6 +1680,14 @@ async def automation_run(request: Request, data: dict):
     finally:
         try: lock.release()
         except RedisError: pass
+
+@app.post('/api/automation/search-stop')
+def automation_search_stop(data:dict):
+    db=shared_store()
+    raw=db.get('marketlab:automation:search-result')
+    if raw and json.loads(raw).get('run_id')==data.get('run_id'):
+        db.set('marketlab:automation:manual-generation','stop:'+str(time.time_ns()))
+    return {'ok':True}
 
 @app.get('/api/automation/search-result')
 def automation_search_result():
