@@ -91,7 +91,7 @@ def scan(q,filters,stopped,page_fn,sort_fn,config):
         if not cursor:break
         if cursor in seen:raise RuntimeError("Repeated cursor")
         seen.add(cursor)
-        until=started+max(.65,page.get("delay_ms",650)/1000)
+        until=started+max(.1,page.get("delay_ms",650)/1000)
         while time.monotonic()<until:
             if stopped():return None
             time.sleep(min(.2,max(0,until-time.monotonic())))
@@ -173,5 +173,7 @@ def serve(db,runtime=11*3600):
         """,2,P+"lock",P+"ready",lock.local.token)
 
 if __name__=="__main__":
+    import os
+    os.environ["MARKETLAB_KAGGLE_FAST"]="1"
     from app import shared_store
     serve(shared_store())
