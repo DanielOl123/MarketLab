@@ -1,5 +1,6 @@
 """Full-search job protocol; one final result, no partial publication."""
 import json, time, re, zlib, base64
+MAX_DECODED=64*1024*1024
 from fastapi import HTTPException
 P="marketlab:kaggle:full:v1:"
 TTL=7200
@@ -38,23 +39,30 @@ def cancel(db,job):
 
 def status(db,job):
     k=key(job)
-    if db.exists(k+":cancel"):return {"state":"cancelled"}
-    raw=db.get(k+":result")
-    if raw:return decode_result(raw)
-    if not db.exists(k+":input"):return {"state":"expired"}
-    if not db.exists(P+"ready"):return {"state":"offline"}
-    return {"state":"pending"}
+    state,raw=db.eval("""
+    if redis.call('EXISTS',KEYS[1])==1 then return {'cancelled',''} end
+    local result=redis.call('GET',KEYS[2])
+    if result then return {'result',result} end
+    if redis.call('EXISTS',KEYS[3])==0 then return {'expired',''} end
+    if redis.call('EXISTS',KEYS[4])==0 then return {'offline',''} end
+    return {'pending',''}
+    """,4,k+":cancel",k+":result",k+":input",P+"ready")
+    return decode_result(raw) if state=="result" else {"state":state}
 
 def encode_result(result):
     raw=json.dumps(result,allow_nan=False).encode()
-    if len(raw)>64*1024*1024:raise RuntimeError("Result exceeds decoded size limit")
+    if len(raw)>MAX_DECODED:raise RuntimeError("Result exceeds decoded size limit")
     packed="z1:"+base64.b64encode(zlib.compress(raw)).decode("ascii")
     if len(packed)>8*1024*1024:raise RuntimeError("Compressed result exceeds storage limit")
     return packed
 
 def decode_result(raw):
     if raw.startswith("z1:"):
-        return json.loads(zlib.decompress(base64.b64decode(raw[3:])))
+        decoder=zlib.decompressobj()
+        data=decoder.decompress(base64.b64decode(raw[3:],validate=True),MAX_DECODED+1)
+        if len(data)>MAX_DECODED or not decoder.eof or decoder.unused_data:
+            raise RuntimeError("Invalid compressed result")
+        return json.loads(data)
     return json.loads(raw)
 
 def scan(q,filters,stopped,page_fn,sort_fn,config):
@@ -101,8 +109,13 @@ def serve(db,runtime=11*3600):
     def renew():
         while not stop.is_set():
             try:
-                lock.extend(120,replace_ttl=True)
-                db.set(P+"ready","1",ex=90)
+                if not db.eval("""
+                if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end
+                redis.call('EXPIRE',KEYS[1],120)
+                redis.call('SET',KEYS[2],'1','EX',90)
+                return 1
+                """,2,P+"lock",P+"ready",lock.local.token):
+                    stop.set();return
             except Exception as exc:
                 print("Heartbeat failed:",type(exc).__name__,flush=True)
                 stop.set();return
@@ -135,7 +148,10 @@ def serve(db,runtime=11*3600):
             try:
                 data=json.loads(raw)
                 result=scan(**data,stopped=stopped,page_fn=_discover_poly_page,sort_fn=discovery_sort,config=discovery_config(data["filters"],"polymarket"))
-                if result is None:continue
+                if result is None:
+                    if cancelled:
+                        db.lrem(P+"processing",1,entry)
+                    continue
                 encoded=encode_result(result)
             except Exception:
                 encoded=json.dumps({"state":"error","detail":"Kaggle search failed; no partial results published"})
@@ -150,7 +166,11 @@ def serve(db,runtime=11*3600):
                 """,5,P+"lock",k+":cancel",k+":input",k+":result",P+"processing",lock.local.token,encoded,TTL,entry)
     finally:
         stop.set();thread.join(timeout=5)
-        if lock.owned():db.delete(P+"ready");lock.release()
+        db.eval("""
+        if redis.call('GET',KEYS[1])==ARGV[1] then
+            redis.call('DEL',KEYS[1],KEYS[2])
+        end
+        """,2,P+"lock",P+"ready",lock.local.token)
 
 if __name__=="__main__":
     from app import shared_store
