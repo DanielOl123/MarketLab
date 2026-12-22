@@ -19,3 +19,17 @@ class FullSearch(unittest.TestCase):
     def test_repeated_cursor(self):
         def page(*args):return {"items":[],"next_cursor":"next"}
         with self.assertRaises(RuntimeError):scan("","",lambda:False,page,None,{})
+
+class ResultStorage(unittest.TestCase):
+    def test_large_result_roundtrip(self):
+        from kaggle_search import encode_result, decode_result
+        result={"state":"done","items":["x"*1024]*10000}
+        packed=encode_result(result)
+        self.assertLess(len(packed),8*1024*1024)
+        self.assertEqual(decode_result(packed),result)
+    def test_legacy_result(self):
+        from kaggle_search import decode_result
+        self.assertEqual(decode_result('{"state":"error"}'),{"state":"error"})
+    def test_nonfinite_rejected(self):
+        from kaggle_search import encode_result
+        with self.assertRaises(ValueError):encode_result({"value":float("nan")})

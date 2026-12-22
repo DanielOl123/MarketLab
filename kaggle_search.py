@@ -1,5 +1,5 @@
 """Full-search job protocol; one final result, no partial publication."""
-import json, time, re
+import json, time, re, zlib, base64
 from fastapi import HTTPException
 P="marketlab:kaggle:full:v1:"
 TTL=7200
@@ -14,26 +14,48 @@ def submit(db, data):
     q,filters=data.get("q",""),data.get("filters","")
     if not isinstance(q,str) or not isinstance(filters,str) or len(q)>100 or len(filters)>50000:
         raise HTTPException(400,"Invalid search")
-    if not db.exists(P+"ready"):raise HTTPException(503,"Kaggle worker offline")
-    if db.exists(k+":cancel"):return {"state":"cancelled"}
-    if db.set(k+":input",json.dumps({"q":q,"filters":filters}),nx=True,ex=TTL):
-        db.rpush(P+"queue",data["id"])
-    return {"state":"queued"}
+    state=db.eval("""
+    if redis.call('EXISTS',KEYS[1])==1 then return 'cancelled' end
+    if redis.call('EXISTS',KEYS[2])==1 then return 'queued' end
+    if redis.call('EXISTS',KEYS[3])==0 then return 'offline' end
+    if redis.call('LLEN',KEYS[4])>=100 then return 'busy' end
+    redis.call('SET',KEYS[2],ARGV[1],'EX',ARGV[2])
+    redis.call('RPUSH',KEYS[4],ARGV[3])
+    return 'queued'
+    """,4,k+":cancel",k+":input",P+"ready",P+"queue",json.dumps({"q":q,"filters":filters}),TTL,data["id"])
+    if state=="offline":raise HTTPException(503,"Kaggle worker offline")
+    if state=="busy":raise HTTPException(429,"Search queue full")
+    return {"state":state}
 
 def cancel(db,job):
     k=key(job)
-    db.set(k+":cancel","1",ex=TTL)
-    db.delete(k+":result",k+":input")
+    db.eval("""
+    redis.call('SET',KEYS[1],'1','EX',ARGV[1])
+    redis.call('DEL',KEYS[2],KEYS[3])
+    redis.call('LREM',KEYS[4],0,ARGV[2])
+    """,4,k+":cancel",k+":result",k+":input",P+"queue",TTL,job)
     return {"state":"cancelled"}
 
 def status(db,job):
     k=key(job)
     if db.exists(k+":cancel"):return {"state":"cancelled"}
     raw=db.get(k+":result")
-    if raw:return json.loads(raw)
+    if raw:return decode_result(raw)
     if not db.exists(k+":input"):return {"state":"expired"}
     if not db.exists(P+"ready"):return {"state":"offline"}
     return {"state":"pending"}
+
+def encode_result(result):
+    raw=json.dumps(result,allow_nan=False).encode()
+    if len(raw)>64*1024*1024:raise RuntimeError("Result exceeds decoded size limit")
+    packed="z1:"+base64.b64encode(zlib.compress(raw)).decode("ascii")
+    if len(packed)>8*1024*1024:raise RuntimeError("Compressed result exceeds storage limit")
+    return packed
+
+def decode_result(raw):
+    if raw.startswith("z1:"):
+        return json.loads(zlib.decompress(base64.b64decode(raw[3:])))
+    return json.loads(raw)
 
 def scan(q,filters,stopped,page_fn,sort_fn,config):
     found={};cursor="";seen=set();scanned=0
@@ -114,14 +136,18 @@ def serve(db,runtime=11*3600):
                 data=json.loads(raw)
                 result=scan(**data,stopped=stopped,page_fn=_discover_poly_page,sort_fn=discovery_sort,config=discovery_config(data["filters"],"polymarket"))
                 if result is None:continue
-                encoded=json.dumps(result,allow_nan=False)
-                if len(encoded.encode())>8*1024*1024:raise RuntimeError("Result exceeds pilot storage limit")
+                encoded=encode_result(result)
             except Exception:
                 encoded=json.dumps({"state":"error","detail":"Kaggle search failed; no partial results published"})
-            if not stopped() and not db.exists(k+":cancel"):
-                db.set(k+":result",encoded,ex=TTL)
-                if db.exists(k+":cancel"):db.delete(k+":result")
-                db.lrem(P+"processing",1,entry)
+            if not stopped():
+                db.eval("""
+                if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end
+                if redis.call('EXISTS',KEYS[2])==0 and redis.call('EXISTS',KEYS[3])==1 then
+                    redis.call('SET',KEYS[4],ARGV[2],'EX',ARGV[3])
+                end
+                redis.call('LREM',KEYS[5],1,ARGV[4])
+                return 1
+                """,5,P+"lock",k+":cancel",k+":input",k+":result",P+"processing",lock.local.token,encoded,TTL,entry)
     finally:
         stop.set();thread.join(timeout=5)
         if lock.owned():db.delete(P+"ready");lock.release()
