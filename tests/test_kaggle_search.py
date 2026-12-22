@@ -10,6 +10,16 @@ class FullSearch(unittest.TestCase):
         self.assertEqual(calls,["","next"])
         self.assertEqual(len(result["items"]),2)
         self.assertEqual(result["scanned"],200)
+    def test_progress(self):
+        updates=[]
+        def page(*args):return {'items':[{'event_id':'1'}],'scanned':42,'scan_unit':'contracts'}
+        result=scan('','',lambda:False,page,list,{'api_order':True},progress=updates.append)
+        self.assertEqual(updates[0]['scanned'],0)
+        self.assertEqual(updates[-1]['stage'],'finalizing')
+        self.assertEqual(updates[-1]['scanned'],42)
+        self.assertEqual(updates[-1]['matches'],1)
+        self.assertEqual(updates[-1]['unit'],'contracts')
+        self.assertEqual(result['scanned'],42)
     def test_cancel_after_request(self):
         calls=[]
         def page(*args):
