@@ -2,7 +2,7 @@ import json
 import time
 import math
 from app import discovery_config, merge_market_discovery, discovery_time, discovery_sort
-from automation import notification_window
+from automation import notification_for_metrics
 from automation_preferences import preferences
 
 def collect(db,search_id,q,filters,cursor,result):
@@ -42,11 +42,11 @@ def notify(db,state):
         for contract in event['contracts']:
             m=contract['discovery_metrics']
             now=time.time()
-            window=notification_window(discovery_time(m.get('start_date')),discovery_time(m.get('end_date')),now,prefs['remaining_percent']/100)
+            window=notification_for_metrics(m,now,prefs['remaining_percent']/100,event.get('discovery_metrics'))
             if not window:continue
             if window['ready'] and contract['positions']:
                 p=contract['positions'][0]
-                ready={'event_id':event.get('group_key') or event['event_id'],'event_label':event['label'],'contracts':event['contracts'],'filters':config['filters'],'position_id':str(p['id']),'market_id':contract['market_id'],'question':contract['question'],'outcome':p.get('outcome'),'price':p.get('price'),'url':p.get('market_url'),**window}
+                ready={'event_id':event.get('group_key') or event['event_id'],'event_label':event['label'],'event_metrics':event['discovery_metrics'],'matching_contract':event.get('matching_contract'),'contracts':event['contracts'],'filters':config['filters'],'position_id':str(p['id']),'market_id':contract['market_id'],'question':contract['question'],'outcome':p.get('outcome'),'price':p.get('price'),'url':p.get('market_url'),**window}
             elif prefs['delay'] and now<window['due_at']<now+prefs['interval_minutes']*60 and math.ceil(window['due_at'])<window['end_at']:
                 slots.add(math.ceil(window['due_at']))
         if ready and active():send_signal(db,ready,now=time.time(),dedup=prefs['dedup'])
