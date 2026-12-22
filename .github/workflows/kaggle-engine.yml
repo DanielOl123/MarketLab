@@ -1,5 +1,6 @@
 name: Kaggle Engine
 on:
+  pull_request:
   workflow_dispatch:
     inputs:
       approved_sha:
@@ -12,7 +13,16 @@ concurrency:
   group: marketlab-kaggle-engine
   cancel-in-progress: false
 jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - name: Check credential availability without disclosure
+        run: test -n "$KAGGLE_API_TOKEN" || { echo 'Missing MarketLab KAGGLE_API_TOKEN'; exit 1; }
   deploy:
+    if: github.event_name == 'workflow_dispatch'
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -31,8 +41,12 @@ jobs:
         run: python scripts/prepare_kaggle_engine.py
       - name: Check existing session
         run: |
-          kaggle kernels status danya11434/marketlab-engine > /tmp/status 2>&1 || { cat /tmp/status; exit 1; }
-          cat /tmp/status
-          grep -Eiq 'complete|error|cancelled' /tmp/status
+          if kaggle kernels status danya11434/marketlab-engine > /tmp/status 2>&1; then
+            cat /tmp/status
+            grep -Eiq 'complete|error|cancelled' /tmp/status
+          else
+            cat /tmp/status
+            grep -Eiq '404|not found' /tmp/status || exit 1
+          fi
       - name: Deploy reviewed worker
         run: kaggle kernels push -p /tmp/marketlab-engine
