@@ -33,3 +33,30 @@ class ResultStorage(unittest.TestCase):
     def test_nonfinite_rejected(self):
         from kaggle_search import encode_result
         with self.assertRaises(ValueError):encode_result({"value":float("nan")})
+
+import os
+@unittest.skipUnless(os.getenv("MARKETLAB_TEST_REDIS"),"Isolated Redis integration only")
+class RedisProtocol(unittest.TestCase):
+    def setUp(self):
+        import redis, uuid
+        from kaggle_search import P
+        self.db=redis.Redis.from_url(os.environ["MARKETLAB_TEST_REDIS"],decode_responses=True)
+        self.job=str(uuid.uuid4())
+        self.db.delete(P+"queue",P+"processing")
+        self.db.set(P+"ready","1",ex=60)
+    def test_submit_once_and_cancel(self):
+        from kaggle_search import submit,cancel,status,P
+        data={"id":self.job}
+        self.assertEqual(submit(self.db,data)["state"],"queued")
+        self.assertEqual(submit(self.db,data)["state"],"queued")
+        self.assertEqual(self.db.llen(P+"queue"),1)
+        cancel(self.db,self.job)
+        self.assertEqual(status(self.db,self.job)["state"],"cancelled")
+        self.assertEqual(submit(self.db,data)["state"],"cancelled")
+        self.assertEqual(self.db.llen(P+"queue"),0)
+    def test_recover_processing(self):
+        from kaggle_search import submit,P
+        submit(self.db,{"id":self.job})
+        self.assertEqual(self.db.lmove(P+"queue",P+"processing","LEFT","RIGHT"),self.job)
+        self.assertEqual(self.db.lmove(P+"processing",P+"queue","RIGHT","LEFT"),self.job)
+        self.assertEqual(self.db.lpop(P+"queue"),self.job)
