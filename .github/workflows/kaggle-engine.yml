@@ -62,13 +62,29 @@ jobs:
           [[ "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ ]]
           git fetch origin main
           git merge-base --is-ancestor "$APPROVED_SHA" origin/main
-      - run: pip install kaggle
+      - name: Check existing session
+        id: session
+        run: |
+          echo "Checking worker-relevant changes before deployment"
+          pip install kaggle
+          if [[ "$GITHUB_EVENT_NAME" != schedule ]] && kaggle kernels status danya11434/marketlab-engine > /tmp/early-status 2>&1 && grep -Eiq 'running|queued|pending|initializing' /tmp/early-status; then
+            mkdir -p /tmp/early-engine
+            kaggle kernels pull danya11434/marketlab-engine -p /tmp/early-engine
+            old=$(grep -rhoE '[0-9a-f]{40}' /tmp/early-engine | sort -u | while read -r candidate; do if git cat-file -e "$candidate^{commit}" 2>/dev/null && git merge-base --is-ancestor "$candidate" "$APPROVED_SHA"; then echo "$candidate"; fi; done | head -n1)
+            if [[ -n "$old" ]] && git diff --quiet "$old" "$APPROVED_SHA" -- '*.py' 'requirements*.txt' 'pyproject.toml' 'uv.lock' 'poetry.lock' ':!tests/**'; then
+              echo 'skip=true' >> "$GITHUB_OUTPUT"
+              echo 'Worker code unchanged; keeping current Kaggle session'
+            fi
+          fi
+
       - name: Prepare private notebook
+        if: steps.session.outputs.skip != 'true'
         run: |
           git show "$APPROVED_SHA:scripts/prepare_kaggle_engine.py" > /tmp/prepare_kaggle_engine.py
           python /tmp/prepare_kaggle_engine.py
-      - name: Check existing session
-        id: session
+      - name: Determine replacement
+        id: replacement
+        if: steps.session.outputs.skip != 'true'
         run: |
           if kaggle kernels status danya11434/marketlab-engine > /tmp/status 2>&1; then
             cat /tmp/status
@@ -95,5 +111,5 @@ jobs:
             echo 'launch=true' >> "$GITHUB_OUTPUT"
           fi
       - name: Deploy reviewed worker
-        if: steps.session.outputs.launch == 'true'
+        if: steps.replacement.outputs.launch == 'true'
         run: kaggle kernels push -p /tmp/marketlab-engine
