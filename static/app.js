@@ -524,3 +524,9 @@ const savedType=read('chartType','candle');if([...$('chartType').options].some(o
 
 }
 initializeMarketLab().catch(e=>console.error('MarketLab initialization failed',e));
+
+// Reset the server timer on foreground entry and departure, without polling.
+function resetAutomationActivity(){fetch('/api/automation/activity',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',keepalive:true}).catch(()=>{})}
+document.addEventListener('visibilitychange',resetAutomationActivity);
+window.addEventListener('pagehide',resetAutomationActivity);
+resetAutomationActivity();
