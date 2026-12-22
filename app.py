@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='101')
+app=FastAPI(title='MarketLab',version='102')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -1603,34 +1603,34 @@ def automation_authorized(request: Request):
         raise HTTPException(403, 'Automation access denied')
 
 def sync_automation_schedule(enabled, interval):
-    """Reconcile only schedules targeting this application's scan endpoint."""
     base=os.environ['QSTASH_URL'].rstrip('/')
     target=os.environ['MARKETLAB_AUTOMATION_URL'].rstrip('/')+'/api/automation/scan'
     headers={'Authorization':'Bearer '+os.environ['QSTASH_TOKEN']}
-    cron='0 * * * *' if interval==60 else f'*/{interval} * * * *'
-    def call(method,path,**kwargs):
-        response=requests.request(method,base+path,headers=headers | kwargs.pop('headers',{}),timeout=(5,15),**kwargs)
-        response.raise_for_status()
-        return response
-    schedules=call('GET','/v2/schedules').json()
-    matching=[x for x in schedules if x.get('destination')==target and not x.get('isPaused')]
-    keep=next((x for x in matching if x.get('cron')==cron),None) if enabled else None
-    if enabled and keep is None:
-        created=call('POST','/v2/schedules/'+target,headers={'Upstash-Cron':cron,'Content-Type':'application/json'},data='{}').json()
-        keep={'scheduleId':created['scheduleId']}
-    for item in matching:
-        if keep is None or item['scheduleId']!=keep['scheduleId']:
-            call('DELETE','/v2/schedules/'+item['scheduleId'])
-    return keep['scheduleId'] if keep else None
+    response=requests.get(base+'/v2/schedules',headers=headers,timeout=(5,15))
+    response.raise_for_status()
+    for item in response.json():
+        if item.get('destination')==target and not item.get('isPaused'):
+            response=requests.delete(base+'/v2/schedules/'+item['scheduleId'],headers=headers,timeout=(5,15))
+            response.raise_for_status()
 
 def reconcile_automation_schedule(db, enabled, interval):
+    from automation_scheduler import reset_timer
     try:
-        schedule_id=sync_automation_schedule(enabled,interval)
+        sync_automation_schedule(enabled,interval)
+        reset_timer(db,interval if enabled else None)
         db.set('marketlab:automation:schedule-sync',f'{int(enabled)}:{interval}')
-        return schedule_id
     except Exception:
         db.delete('marketlab:automation:schedule-sync')
         raise HTTPException(503,'QStash schedule synchronization failed')
+
+@app.post('/api/automation/activity')
+def automation_activity(data:dict):
+    from automation_scheduler import reset_timer
+    from automation_preferences import preferences
+    db=shared_store()
+    if db.get('marketlab:automation:enabled')=='1':
+        reset_timer(db,preferences(db)['interval_minutes'])
+    return {'ok':True}
 
 @app.post('/api/automation/scan')
 @app.post('/api/automation/recheck')
@@ -1644,15 +1644,16 @@ async def automation_run(request: Request, data: dict):
     if db.get('marketlab:automation:schedule-sync') != f"{int(enabled)}:{prefs['interval_minutes']}":
         from starlette.concurrency import run_in_threadpool
         await run_in_threadpool(reconcile_automation_schedule,db,enabled,prefs['interval_minutes'])
-    if not enabled and not data.get('immediate'):
-        return {'enabled': False}
+    if not enabled:return {'enabled':False}
+    if data.get('timer')!=db.get('marketlab:automation:timer-token'):return {'skipped':'obsolete_timer'}
+    from automation_scheduler import reset_timer
+    from starlette.concurrency import run_in_threadpool
+    await run_in_threadpool(reset_timer,db,prefs['interval_minutes'])
     if db.get('marketlab:automation:manual-owner'):
         return {'skipped':'manual_search'}
     last=float(db.get('marketlab:automation:manual-activity') or 0)
     if time.time()<last+prefs['interval_minutes']*60:
         return {'skipped':'manual_interval'}
-    if request.url.path.endswith('/scan') and not data.get('immediate') and (int(time.time())//60)%prefs['interval_minutes'] >= 5:
-        return {'skipped':True}
     try:
         from automation_scheduler import run_cycle
     except Exception as exc:
@@ -1669,7 +1670,7 @@ async def automation_run(request: Request, data: dict):
         db.delete('marketlab:automation:progress')
         db.hset('marketlab:automation:progress',mapping={'started':time.time(),'scanned':0,'events':0,'positions':0,'pages':0,'sent':0,'scheduled':0})
         db.set('marketlab:automation:stage','scanning')
-        result=await run_in_threadpool(run_cycle, db, schedule=request.url.path.endswith('/scan'), manual=bool(data.get('immediate')))
+        result=await run_in_threadpool(run_cycle, db, schedule=False, manual=bool(data.get('immediate')))
         db.hset('marketlab:automation:progress','finished',time.time())
         db.set('marketlab:automation:stage','waiting')
         return result
@@ -1722,7 +1723,7 @@ def automation_status():
     if not enabled: stage='stopping' if running else 'inactive'
     elif running and stage not in ('scanning','filtering','sending','scheduling'): stage='scanning'
     elif not running and stage in ('scanning','filtering','sending','scheduling'): stage='error'
-    return {'progress':db.hgetall('marketlab:automation:progress'),'stage':stage,'next_scan_at':(int(now)//interval+1)*interval, 'enabled': enabled, 'session_started_at':float(db.get('marketlab:automation:started') or 0) if enabled else 0,'server_time':time.time(), 'worker_running':bool(db.exists('marketlab:automation:scan-lock')), 'worker_started':db.get('marketlab:automation:worker_started'),
+    return {'progress':db.hgetall('marketlab:automation:progress'),'stage':stage,'next_scan_at':float(db.get('marketlab:automation:next-scan') or 0), 'enabled': enabled, 'session_started_at':float(db.get('marketlab:automation:started') or 0) if enabled else 0,'server_time':time.time(), 'worker_running':bool(db.exists('marketlab:automation:scan-lock')), 'worker_started':db.get('marketlab:automation:worker_started'),
             'telegram_configured': bool((os.getenv('MARKETLAB_TELEGRAM_BOT_TOKEN') or os.getenv('TELEGRAM_BOT_TOK')) and (os.getenv('MARKETLAB_TELEGRAM_CHAT_ID') or os.getenv('TELEGRAM_CHAT_ID'))),
             'scheduler_configured': bool(os.getenv('QSTASH_TOKEN') and os.getenv('QSTASH_CURRENT_SIGNING_KEY')),
             'filters': json.loads(db.get('marketlab:automation:filters') or '{}').get('filters',{}),
