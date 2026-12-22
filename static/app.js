@@ -302,6 +302,7 @@ async function followSharedSearch(force=false){
  sharedSearchBusy=true;
  try{
   const data=await api('/api/automation/search-result');
+  if(data.queued){status('Searching…');return}
   if(!data.enabled&&!data.running&&!sharedSearchView&&!force)return
   const snap=data.result;
   if(!snap){if(force||data.running)status('Searching…');return}
