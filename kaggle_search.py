@@ -70,26 +70,41 @@ def scan(q,filters,stopped,page_fn,sort_fn,config):
 def serve(db,runtime=11*3600):
     import threading
     from app import _discover_poly_page,discovery_config,discovery_sort
-    lock=db.lock(P+"lock",timeout=60,thread_local=False)
+    if db is None:raise RuntimeError("Redis configuration missing")
+    db.ping()
+    print("Redis connected",flush=True)
+    lock=db.lock(P+"lock",timeout=120,thread_local=False)
     if not lock.acquire(blocking=False):raise RuntimeError("Worker already active")
     stop=threading.Event()
     def renew():
         while not stop.is_set():
             try:
-                lock.extend(60,replace_ttl=True)
-                db.set(P+"ready","1",ex=25)
-            except Exception:
+                lock.extend(120,replace_ttl=True)
+                db.set(P+"ready","1",ex=90)
+            except Exception as exc:
+                print("Heartbeat failed:",type(exc).__name__,flush=True)
                 stop.set();return
-            stop.wait(10)
+            stop.wait(40)
     thread=threading.Thread(target=renew,daemon=True);thread.start()
     deadline=time.monotonic()+runtime
     try:
         while not stop.is_set() and time.monotonic()<deadline:
-            entry=db.blpop(P+"queue",timeout=2)
-            if not entry:continue
-            k=key(entry[1]);raw=db.get(k+":input")
+            entry=db.lpop(P+"queue")
+            if not entry:
+                stop.wait(15)
+                continue
+            k=key(entry);raw=db.get(k+":input")
             if not raw or db.exists(k+":cancel"):continue
-            stopped=lambda:stop.is_set() or time.monotonic()>=deadline or bool(db.exists(k+":cancel"))
+            last_check=0.0
+            cancelled=False
+            def stopped():
+                nonlocal last_check,cancelled
+                now=time.monotonic()
+                if stop.is_set() or now>=deadline or cancelled:return True
+                if now-last_check>=2:
+                    cancelled=bool(db.exists(k+":cancel"))
+                    last_check=now
+                return cancelled
             try:
                 data=json.loads(raw)
                 result=scan(**data,stopped=stopped,page_fn=_discover_poly_page,sort_fn=discovery_sort,config=discovery_config(data["filters"],"polymarket"))
@@ -98,7 +113,7 @@ def serve(db,runtime=11*3600):
                 if len(encoded.encode())>8*1024*1024:raise RuntimeError("Result exceeds pilot storage limit")
             except Exception:
                 encoded=json.dumps({"state":"error","detail":"Kaggle search failed; no partial results published"})
-            if not stopped():
+            if not stopped() and not db.exists(k+":cancel"):
                 db.set(k+":result",encoded,ex=TTL)
                 if db.exists(k+":cancel"):db.delete(k+":result")
     finally:
