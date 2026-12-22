@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='99')
+app=FastAPI(title='MarketLab',version='100')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -857,12 +857,16 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
         snapshot['start_date'],snapshot['start_source']=poly_remaining_start(event,m)
         sport=sports_display_label(event,m)
         if sport and snapshot['category'] in ('Sports','Unknown','Esports'):snapshot['sport_label']=sport
-        if priority is not None:
-            snapshot['priority_label']=priority[1]
-            if priority[1]=='Live':
-                snapshot['sports_slug']=str(event.get('slug') or '')
-                snapshot['sports_game_id']=str(event.get('gameId') or '')
-                snapshot['sports_initial']={k:event[k] for k in ('score','period','elapsed') if event.get(k) is not None}
+        ended=m.get('ended') is True or event.get('ended') is True
+        live=m.get('live') is True or event.get('live') is True
+        snapshot['notification_status']=priority[1] if priority is not None else ('Awaiting Resolution' if ended else 'Live' if live else 'Overdue' if common['end'] is not None and common['end']<=now else 'Upcoming')
+        game_id=event.get('gameId') or m.get('gameId')
+        snapshot['live_capable']=bool(game_id or live or (sport and (event.get('gameStartTime') or m.get('gameStartTime'))))
+        if priority is not None:snapshot['priority_label']=priority[1]
+        if snapshot['live_capable']:
+            snapshot['sports_slug']=str(event.get('slug') or '')
+            snapshot['sports_game_id']=str(game_id or '')
+            snapshot['sports_initial']={k:event[k] for k in ('score','period','elapsed','ended','league','leagueAbbreviation') if event.get(k) is not None}
         positions=[]
         for pos in contract['positions']:
             metrics={**common,'price':pos['price']*100 if pos['price'] is not None else None}
