@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='105')
+app=FastAPI(title='MarketLab',version='106')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -30,6 +30,8 @@ def health():
 
 @app.middleware('http')
 async def protect(request: Request, call_next):
+    if request.url.path.startswith('/api/automation/'):
+        return JSONResponse({'detail': 'Automation temporarily disabled'}, status_code=410)
     if request.url.path == '/health' and request.method == 'GET':
         return await call_next(request)
     public = os.getenv('MARKETLAB_PUBLIC') == '1'
@@ -1084,6 +1086,7 @@ def discovery_memory_delay():
 @app.get('/api/polymarket/discover')
 def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1,include_categories:bool=False,search_id:str='',background_tasks:BackgroundTasks=None):
     global _poly_last_scan
+    search_id = ''  # Automation paused; manual discovery remains independent.
     if search_id and re.fullmatch(r'[a-zA-Z0-9-]{16,64}',search_id):
         db=shared_store()
         from automation_preferences import preferences
