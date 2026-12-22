@@ -6,15 +6,6 @@ on:
   schedule:
     - cron: '7 * * * *'
   workflow_dispatch:
-    inputs:
-      first_launch:
-        description: Confirm this notebook does not yet exist in your Kaggle account
-        type: boolean
-        default: false
-      approved_sha:
-        description: Reviewed MarketLab commit SHA
-        required: true
-        type: string
 permissions:
   contents: read
 concurrency:
@@ -51,13 +42,11 @@ jobs:
     timeout-minutes: 10
     env:
       KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
-      APPROVED_SHA: ${{ inputs.approved_sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Load approved revision from push
-        if: github.event_name != 'workflow_dispatch'
+      - name: Load approved revision
         run: |
           sha=$(cat .kaggle/approved-sha)
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
@@ -73,8 +62,6 @@ jobs:
         run: python scripts/prepare_kaggle_engine.py
       - name: Check existing session
         id: session
-        env:
-          FIRST_LAUNCH: ${{ inputs.first_launch }}
         run: |
           if kaggle kernels status danya11434/marketlab-engine > /tmp/status 2>&1; then
             cat /tmp/status
@@ -89,8 +76,7 @@ jobs:
           else
             cat /tmp/status
             if ! grep -Eiq '404|not found' /tmp/status; then
-              test "$FIRST_LAUNCH" = true
-              grep -Fq "Permission 'kernels.get' was denied" /tmp/status
+              exit 1
             fi
             echo 'launch=true' >> "$GITHUB_OUTPUT"
           fi
