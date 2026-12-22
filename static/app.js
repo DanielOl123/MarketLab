@@ -217,7 +217,7 @@ $('resetSort').onclick=()=>{discoveryState.sorts=defaultDiscovery(discoverySourc
 $('discoverSearch').onclick=()=>{if(discoveryRunning){cancelDiscovery();return}clearTimeout(searchTimer);$('query').blur();$('filtersPanel').hidden=true;$('sortPanel').hidden=true;$('filtersToggle').setAttribute('aria-expanded','false');$('sortToggle').setAttribute('aria-expanded','false');searchMarkets(true)};
 function setDiscoveryRunning(running){discoveryRunning=running;const b=$('discoverSearch');b.textContent=running?'Stop':'Search';b.classList.toggle('search-running',running);b.setAttribute('aria-label',running?'Stop search':'Search markets')}
 function stopDiscoveryUI(){if(discoveryController){discoveryController.abort();discoveryController=null}setDiscoveryRunning(false)}
-function cancelDiscovery(){clearTimeout(searchTimer);++searchId;stopDiscoveryUI();if(activeManualSearch){const id=activeManualSearch;activeManualSearch=null;fetch('/api/automation/manual-stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({search_id:id}),keepalive:true}).catch(()=>{})}if(backgroundRun){const run=backgroundRun;ignoredBackgroundRun=run;backgroundRun=null;fetch('/api/automation/search-stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({run_id:run})}).catch(()=>{})}status('Search stopped · partial results')}
+function cancelDiscovery(){clearTimeout(searchTimer);++searchId;stopDiscoveryUI();status('Search stopped · partial results')}
 function compareDiscovery(a,b,config){const rules=config.sorts||[{key:config.sort,direction:config.direction}];for(let i=0;i<rules.length;i++){const x=a.sort_values?.[i]??(i===0?a.sort_value:null),y=b.sort_values?.[i]??(i===0?b.sort_value:null);if(x==null&&y==null)continue;if(x==null)return 1;if(y==null)return -1;const cmp=typeof x==='string'?(x<y?-1:x>y?1:0):x-y;if(cmp)return (rules[i].direction==='asc'?1:-1)*cmp}return 0}
 function discoveryEventKey(event){return event.group_key||event.event_id}
 function mergeSnapshotContracts(...groups){const merged=new Map();for(const group of groups)for(const c of group||[]){const old=merged.get(c.market_id);const positions=new Map((old?.positions||[]).map(p=>[p.id,p]));for(const p of c.positions)positions.set(p.id,p);merged.set(c.market_id,{...c,positions:[...positions.values()]})}return [...merged.values()]}
@@ -299,11 +299,11 @@ let activeManualSearch=null;
 async function searchPolyDiscovery(q,gen){
  rawStore('automationSearchQuery',q||'');
  let payload;try{payload=discoveryPayload();if(q)payload=JSON.stringify({...JSON.parse(payload),api_order:false})}catch(e){status(e.message,true);return}
- const config=JSON.parse(payload),eventPayload=payload,manualSearchId=crypto.randomUUID();activeManualSearch=manualSearchId;
+ const config=JSON.parse(payload),eventPayload=payload;
  $('resultSort').hidden=true;resultSortContext=null;const found=new Map(),seen=new Set(),rendered=new Map();let cursor='',scanned=0,first=true;const controller=new AbortController();discoveryController=controller;setDiscoveryRunning(true);$('results').hidden=true;$('results').replaceChildren();status('Searching…');
- try{do{const started=Date.now();const data=await api('/api/polymarket/discover?'+new URLSearchParams({q,filters:payload,cursor,include_categories:'true',search_id:manualSearchId}),undefined,controller.signal);if(gen!==searchId)return;if(!Array.isArray(data.items))throw Error('Invalid search response');for(const item of data.items){const key=discoveryEventKey(item);found.set(key,mergeDiscoveryEvent(found.get(key),item,config))}scanned+=Number(data.scanned)||0;if(first||data.items.length)showDiscoveryEvents([...found.values()],config,eventPayload,rendered);first=false;status('Searching… '+found.size+' events · '+scanned+' '+(data.scan_unit==='contracts'?'contracts':'events')+' checked');if(data.page_error)throw Error(data.page_error);cursor=data.next_cursor||'';if(cursor&&seen.has(cursor))throw Error('Repeated search page');seen.add(cursor);if(cursor)await new Promise(resolve=>setTimeout(resolve,Math.max(0,Math.max(650,Number(data.delay_ms)||650)-(Date.now()-started))));if(gen!==searchId)return}while(cursor);
+ try{do{const started=Date.now();const data=await api('/api/polymarket/discover?'+new URLSearchParams({q,filters:payload,cursor,include_categories:'true'}),undefined,controller.signal);if(gen!==searchId)return;if(!Array.isArray(data.items))throw Error('Invalid search response');for(const item of data.items){const key=discoveryEventKey(item);found.set(key,mergeDiscoveryEvent(found.get(key),item,config))}scanned+=Number(data.scanned)||0;if(first||data.items.length)showDiscoveryEvents([...found.values()],config,eventPayload,rendered);first=false;status('Searching… '+found.size+' events · '+scanned+' '+(data.scan_unit==='contracts'?'contracts':'events')+' checked');if(data.page_error)throw Error(data.page_error);cursor=data.next_cursor||'';if(cursor&&seen.has(cursor))throw Error('Repeated search page');seen.add(cursor);if(cursor)await new Promise(resolve=>setTimeout(resolve,Math.max(0,Math.max(650,Number(data.delay_ms)||650)-(Date.now()-started))));if(gen!==searchId)return}while(cursor);
  status(found.size?found.size+' matching events':'No matching events found.');
- }catch(err){if(gen===searchId)status(err.message+(found.size?' · partial results retained':''),true)}finally{if(activeManualSearch===manualSearchId)activeManualSearch=null;if(gen===searchId)stopDiscoveryUI()}
+ }catch(err){if(gen===searchId)status(err.message+(found.size?' · partial results retained':''),true)}finally{if(gen===searchId)stopDiscoveryUI()}
 }
 
 let polyEvent=null,polyDetailId=0;
@@ -523,27 +523,6 @@ window.addEventListener('resize',redraw);if('ResizeObserver'in window)new Resize
 
 const savedType=read('chartType','candle');if([...$('chartType').options].some(o=>o.value===savedType))$('chartType').value=savedType;const storedSource=read('currentSource',legacyMarket?.source||'kraken');const initialSource=Object.hasOwn(sourceConfig,storedSource)?storedSource:'kraken';resetView();updatePresetMenu();renderWatch();openSource(initialSource);
 
-let backgroundRun=null,ignoredBackgroundRun=null,backgroundRendered=new Map(),backgroundPolling=false,backgroundUpdated=0;
-async function followBackgroundSearch(){
- if(document.hidden||discoverySource!=='polymarket'||discoveryController||backgroundPolling)return;
- backgroundPolling=true;
- try{
-  const data=await api('/api/automation/search-result');
-  if(document.hidden||discoverySource!=='polymarket'||discoveryController)return;
-  const r=data.result;
-  if(!data.enabled||!r||r.run_id===ignoredBackgroundRun){if(backgroundRun){backgroundRun=null;setDiscoveryRunning(false)}return}
-  if(!backgroundRun&&(!data.running||r.state!=='scanning'))return;
-  if(backgroundRun!==r.run_id){backgroundRun=r.run_id;backgroundRendered=new Map();backgroundUpdated=0;$('results').replaceChildren()}
-  if(r.updated!==backgroundUpdated){showDiscoveryEvents(r.items||[],r.config,JSON.stringify(r.config),backgroundRendered);backgroundUpdated=r.updated}
-  const running=data.running&&r.state==='scanning';
-  setDiscoveryRunning(running);
-  status(running?'Searching… '+r.items.length+' events · '+r.scanned+' '+r.scan_unit+' checked':r.items.length+' matching events');
-  if(!running){ignoredBackgroundRun=r.run_id;backgroundRun=null}
- }catch(e){}finally{backgroundPolling=false}
-}
-setInterval(followBackgroundSearch,5000);
-document.addEventListener('visibilitychange',followBackgroundSearch);
-followBackgroundSearch();
 
 let remoteSyncBusy=false;
 async function syncRemoteSettings(){
@@ -574,8 +553,3 @@ document.addEventListener('visibilitychange',syncRemoteSettings);
 }
 initializeMarketLab().catch(e=>console.error('MarketLab initialization failed',e));
 
-// Reset the server timer on foreground entry and departure, without polling.
-function resetAutomationActivity(){fetch('/api/automation/activity',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',keepalive:true}).catch(()=>{})}
-document.addEventListener('visibilitychange',resetAutomationActivity);
-window.addEventListener('pagehide',resetAutomationActivity);
-resetAutomationActivity();
