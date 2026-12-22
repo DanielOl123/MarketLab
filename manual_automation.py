@@ -8,14 +8,13 @@ from automation_preferences import preferences
 def collect(db,search_id,q,filters,cursor,result):
     key='marketlab:automation:manual:'+search_id
     session=db.get('marketlab:automation:started')
-    if db.get('marketlab:automation:enabled')!='1' or not session:return None
     if not cursor:
         state={'session':session,'q':q,'filters':filters,'cursor':'','events':{}}
     else:
         raw=db.get(key)
         if not raw:return None
         state=json.loads(raw)
-    if state['session']!=session or state['cursor']!=cursor or state['q']!=q or state['filters']!=filters:return None
+    if state['cursor']!=cursor or state['q']!=q or state['filters']!=filters:return None
     config=discovery_config(filters,'polymarket')
     for item in result['items']:
         eid=item.get('group_key') or item['event_id']
@@ -25,7 +24,7 @@ def collect(db,search_id,q,filters,cursor,result):
         db.set(key,json.dumps(state),ex=1800)
         return None
     db.delete(key)
-    return state
+    return state if db.get('marketlab:automation:enabled')=='1' else None
 
 def notify(db,state):
     from telegram_bot import send_signal
@@ -33,7 +32,7 @@ def notify(db,state):
     prefs=preferences(db)
     config=discovery_config(state['filters'],'polymarket')
     def active():
-        return db.get('marketlab:automation:enabled')=='1' and db.get('marketlab:automation:started')==state['session']
+        return db.get('marketlab:automation:enabled')=='1'
     events=list(state['events'].values())
     if not config.get('api_order'):events=discovery_sort(events,config)
     slots=set()
