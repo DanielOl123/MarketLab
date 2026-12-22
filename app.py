@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='95')
+app=FastAPI(title='MarketLab',version='96')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -1645,7 +1645,8 @@ async def automation_run(request: Request, data: dict):
         raise
     lock = db.lock('marketlab:automation:scan-lock', timeout=900, blocking_timeout=0)
     if not lock.acquire():
-        raise HTTPException(503, 'Automation scan busy')
+        return {'joined':True}
+    db.delete('marketlab:automation:manual-queued')
     try:
         from starlette.concurrency import run_in_threadpool
         db.set('marketlab:automation:worker_started',db.get('marketlab:automation:started') or '')
@@ -1662,6 +1663,38 @@ async def automation_run(request: Request, data: dict):
     finally:
         try: lock.release()
         except RedisError: pass
+
+@app.get('/api/automation/search-result')
+def automation_search_result():
+    db=shared_store()
+    enabled=db.get('marketlab:automation:enabled')=='1'
+    session=db.get('marketlab:automation:started')
+    raw=db.get('marketlab:automation:search-result')
+    result=json.loads(raw) if raw else None
+    if result and result.get('session')!=session:result=None
+    running=bool(db.exists('marketlab:automation:scan-lock'))
+    if result and result['state']=='scanning' and not running:result['state']='interrupted'
+    return {'enabled':enabled,'running':running,'result':result}
+
+@app.post('/api/automation/search-start')
+def automation_search_start(data:dict):
+    db=shared_store()
+    if db.get('marketlab:automation:enabled')!='1':return {'enabled':False}
+    if db.exists('marketlab:automation:scan-lock'):return {'enabled':True,'joined':True}
+    q=data.get('q','')
+    if not isinstance(q,str) or len(q)>100:raise HTTPException(400,'Invalid query')
+    config=discovery_config(json.dumps(data.get('config',{})),'polymarket')
+    db.hset('marketlab:ui:v1',mapping={'ml4-automationSearchQuery':json.dumps(q),'ml4-discovery-v2-polymarket':json.dumps(config)})
+    if not db.set('marketlab:automation:manual-queued','1',nx=True,ex=30):return {'enabled':True,'joined':True}
+    try:
+        base=os.environ['QSTASH_URL'].rstrip('/')
+        target=os.environ['MARKETLAB_AUTOMATION_URL'].rstrip('/')+'/api/automation/scan'
+        response=requests.post(base+'/v2/publish/'+target,headers={'Authorization':'Bearer '+os.environ['QSTASH_TOKEN']},json={'immediate':True},timeout=(5,10))
+        response.raise_for_status()
+    except Exception:
+        db.delete('marketlab:automation:manual-queued')
+        raise HTTPException(503,'Search could not be queued')
+    return {'enabled':True,'queued':True}
 
 @app.get('/api/automation/status')
 def automation_status():
