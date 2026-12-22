@@ -217,7 +217,7 @@ $('resetSort').onclick=()=>{discoveryState.sorts=defaultDiscovery(discoverySourc
 $('discoverSearch').onclick=()=>{if(discoveryRunning){cancelDiscovery();return}clearTimeout(searchTimer);$('query').blur();$('filtersPanel').hidden=true;$('sortPanel').hidden=true;$('filtersToggle').setAttribute('aria-expanded','false');$('sortToggle').setAttribute('aria-expanded','false');searchMarkets(true)};
 function setDiscoveryRunning(running){discoveryRunning=running;const b=$('discoverSearch');b.textContent=running?'Stop':'Search';b.classList.toggle('search-running',running);b.setAttribute('aria-label',running?'Stop search':'Search markets')}
 function stopDiscoveryUI(){if(discoveryController){discoveryController.abort();discoveryController=null}setDiscoveryRunning(false)}
-function cancelDiscovery(){clearTimeout(searchTimer);++searchId;stopDiscoveryUI();sharedSearchPaused=true;status('Search stopped · partial results')}
+function cancelDiscovery(){clearTimeout(searchTimer);++searchId;stopDiscoveryUI();status('Search stopped · partial results')}
 function compareDiscovery(a,b,config){const rules=config.sorts||[{key:config.sort,direction:config.direction}];for(let i=0;i<rules.length;i++){const x=a.sort_values?.[i]??(i===0?a.sort_value:null),y=b.sort_values?.[i]??(i===0?b.sort_value:null);if(x==null&&y==null)continue;if(x==null)return 1;if(y==null)return -1;const cmp=typeof x==='string'?(x<y?-1:x>y?1:0):x-y;if(cmp)return (rules[i].direction==='asc'?1:-1)*cmp}return 0}
 function discoveryEventKey(event){return event.group_key||event.event_id}
 function mergeSnapshotContracts(...groups){const merged=new Map();for(const group of groups)for(const c of group||[]){const old=merged.get(c.market_id);const positions=new Map((old?.positions||[]).map(p=>[p.id,p]));for(const p of c.positions)positions.set(p.id,p);merged.set(c.market_id,{...c,positions:[...positions.values()]})}return [...merged.values()]}
@@ -295,43 +295,12 @@ function showDiscoveryEvents(items,config,payload,rendered){
  for(const [key,entry] of rendered)if(!wanted.has(key)){entry.node.remove();rendered.delete(key)}
  root.hidden=!ordered.length||!$('polyPositions').hidden;
 }
-let sharedSearchView=null,sharedSearchBusy=false,sharedSearchPaused=false;
-async function followSharedSearch(force=false){
- if(sharedSearchBusy||document.hidden||discoverySource!=='polymarket'||sharedSearchPaused)return;
- if(discoveryController)return;
- sharedSearchBusy=true;
- try{
-  const data=await api('/api/automation/search-result');
-  if(data.queued){status('Searching…');return}
-  if(!data.enabled&&!data.running&&!sharedSearchView&&!force)return
-  const snap=data.result;
-  if(!snap){if(force||data.running)status('Searching…');return}
-  if(!force&&sharedSearchView?.updated===snap.updated&&sharedSearchView?.state===snap.state)return;
-  if(!sharedSearchView||sharedSearchView.run!==snap.run_id){
-   $('results').replaceChildren();sharedSearchView={run:snap.run_id,rendered:new Map()};
-  }
-  showDiscoveryEvents(snap.items,snap.config,JSON.stringify(snap.config),sharedSearchView.rendered);
-  sharedSearchView.updated=snap.updated;sharedSearchView.state=snap.state;
-  status(snap.state==='scanning'?'Searching… '+snap.items.length+' events · '+snap.scanned+' '+snap.scan_unit+' checked':snap.state==='interrupted'?'Search interrupted · partial results':snap.items.length?snap.items.length+' matching events':'No matching events found.');
- }catch(e){if(force)status(e.message,true)}finally{sharedSearchBusy=false}
-}
-setInterval(()=>{if(!document.hidden&&discoverySource==='polymarket')followSharedSearch()},10000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)followSharedSearch(true)});
 async function searchPolyDiscovery(q,gen){
  rawStore('automationSearchQuery',q||'');
  let payload;try{payload=discoveryPayload();if(q)payload=JSON.stringify({...JSON.parse(payload),api_order:false})}catch(e){status(e.message,true);return}
- const config=JSON.parse(payload),eventPayload=payload;
- sharedSearchPaused=false;
- try{
-  const response=await fetch('/api/automation/search-start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q,config})});
-  if(!response.ok)throw Error('Search could not be started');
-  const state=await response.json();
-  if(gen!==searchId)return;
-  if(state.enabled){status('Searching…');await followSharedSearch(true);return}
- }catch(e){status(e.message,true);return}
- sharedSearchView=null;
+ const config=JSON.parse(payload),eventPayload=payload,manualSearchId=crypto.randomUUID();
  $('resultSort').hidden=true;resultSortContext=null;const found=new Map(),seen=new Set(),rendered=new Map();let cursor='',scanned=0,first=true;const controller=new AbortController();discoveryController=controller;setDiscoveryRunning(true);$('results').hidden=true;$('results').replaceChildren();status('Searching…');
- try{do{const started=Date.now();const data=await api('/api/polymarket/discover?'+new URLSearchParams({q,filters:payload,cursor,include_categories:'true'}),undefined,controller.signal);if(gen!==searchId)return;if(!Array.isArray(data.items))throw Error('Invalid search response');for(const item of data.items){const key=discoveryEventKey(item);found.set(key,mergeDiscoveryEvent(found.get(key),item,config))}scanned+=Number(data.scanned)||0;if(first||data.items.length)showDiscoveryEvents([...found.values()],config,eventPayload,rendered);first=false;status('Searching… '+found.size+' events · '+scanned+' '+(data.scan_unit==='contracts'?'contracts':'events')+' checked');if(data.page_error)throw Error(data.page_error);cursor=data.next_cursor||'';if(cursor&&seen.has(cursor))throw Error('Repeated search page');seen.add(cursor);if(cursor)await new Promise(resolve=>setTimeout(resolve,Math.max(0,Math.max(650,Number(data.delay_ms)||650)-(Date.now()-started))));if(gen!==searchId)return}while(cursor);
+ try{do{const started=Date.now();const data=await api('/api/polymarket/discover?'+new URLSearchParams({q,filters:payload,cursor,include_categories:'true',search_id:manualSearchId}),undefined,controller.signal);if(gen!==searchId)return;if(!Array.isArray(data.items))throw Error('Invalid search response');for(const item of data.items){const key=discoveryEventKey(item);found.set(key,mergeDiscoveryEvent(found.get(key),item,config))}scanned+=Number(data.scanned)||0;if(first||data.items.length)showDiscoveryEvents([...found.values()],config,eventPayload,rendered);first=false;status('Searching… '+found.size+' events · '+scanned+' '+(data.scan_unit==='contracts'?'contracts':'events')+' checked');if(data.page_error)throw Error(data.page_error);cursor=data.next_cursor||'';if(cursor&&seen.has(cursor))throw Error('Repeated search page');seen.add(cursor);if(cursor)await new Promise(resolve=>setTimeout(resolve,Math.max(0,Math.max(650,Number(data.delay_ms)||650)-(Date.now()-started))));if(gen!==searchId)return}while(cursor);
  status(found.size?found.size+' matching events':'No matching events found.');
  }catch(err){if(gen===searchId)status(err.message+(found.size?' · partial results retained':''),true)}finally{if(gen===searchId)stopDiscoveryUI()}
 }
