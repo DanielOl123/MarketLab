@@ -2,7 +2,7 @@
 import json
 import time
 from app import (shared_store, discovery_config, poly_discovery_page, discovery_sort, merge_market_discovery,
-                 discovery_time, discovery_memory_delay)
+                 discovery_time, discovery_memory_delay, enrich_poly_categories, discovery_market_mode)
 
 FILTER_KEY = 'ml4-discovery-v2-polymarket'
 LEGACY_KEY = 'ml4-discovery-v1-polymarket'
@@ -42,17 +42,23 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
     config = load_config(db, prefs)
     query=json.loads(db.hget(SETTINGS_KEY,'ml4-automationSearchQuery') or '""')
     if query: config['api_order']=False
+    snapshot_key='marketlab:automation:search-result'
+    run_id=str(time.time_ns())
+    def snapshot(state):
+        db.set(snapshot_key,json.dumps({'session':session,'run_id':run_id,'state':state,'q':query,'config':config,'items':list(events.values()),'scanned':scanned,'scan_unit':'contracts' if discovery_market_mode(query,config) else 'events','updated':clock()}),ex=86400)
     cursor = ''
     seen = set()
     candidates = {}
     events = {}
     scanned = 0
     reported = 0
+    snapshot('scanning')
     for page in range(max_pages):
         if not active(): return {'stopped':True,'scanned':scanned,'candidates':[]}
         now = clock()
         items, next_cursor, count = poly_discovery_page(query, config, cursor, now)
         if not active(): return {'stopped':True,'scanned':scanned,'candidates':[]}
+        items=enrich_poly_categories(items)
         scanned += count
         for item in items:
             eid=item.get('group_key') or item['event_id']
@@ -72,6 +78,7 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
                         'start_source': metrics.get('start_source'), **window}
         if not next_cursor or clock()-reported>=5:
             db.hset('marketlab:automation:progress',mapping={'scanned':scanned,'events':len(events),'positions':len({p['id'] for e in events.values() for c in e['contracts'] for p in c['positions']}),'pages':page+1})
+            snapshot('scanning' if next_cursor else 'complete')
             reported=clock()
         if not next_cursor:
             ordered=discovery_sort(events.values(),config) if not config.get('api_order') else list(events.values())
