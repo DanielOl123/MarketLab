@@ -7,6 +7,25 @@ import requests
 from automation import scan
 from telegram_bot import send_signal
 
+def reset_timer(db, interval):
+    import uuid
+    base=os.environ.get('QSTASH_URL','https://qstash-eu-central-1.upstash.io').rstrip('/')
+    headers={'Authorization':'Bearer '+os.environ['QSTASH_TOKEN']}
+    with db.lock('marketlab:automation:timer-lock',timeout=40,blocking_timeout=20):
+        old=db.get('marketlab:automation:timer-message')
+        token=uuid.uuid4().hex
+        if interval is not None:
+            due=math.ceil(time.time()+interval*60)
+            target=os.environ['MARKETLAB_AUTOMATION_URL'].rstrip('/')+'/api/automation/scan'
+            response=requests.post(base+'/v2/publish/'+target,headers={**headers,'Upstash-Not-Before':str(due),'Content-Type':'application/json'},json={'timer':token},timeout=(5,10))
+            response.raise_for_status()
+            db.mset({'marketlab:automation:timer-message':response.json()['messageId'],'marketlab:automation:timer-token':token,'marketlab:automation:next-scan':due})
+        else:
+            db.delete('marketlab:automation:timer-message','marketlab:automation:timer-token','marketlab:automation:next-scan')
+        if old:
+            response=requests.delete(base+'/v2/messages/'+old,headers=headers,timeout=(5,10))
+            if response.status_code not in (404,409):response.raise_for_status()
+
 def publish_recheck(due, *, now=None, post=requests.post):
     now = time.time() if now is None else now
     token = os.environ['QSTASH_TOKEN']
