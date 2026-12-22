@@ -54,10 +54,8 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
     reported = 0
     snapshot('scanning')
     for page in range(max_pages):
-        if not active(): return {'stopped':True,'scanned':scanned,'candidates':[]}
         now = clock()
         items, next_cursor, count = poly_discovery_page(query, config, cursor, now)
-        if not active(): return {'stopped':True,'scanned':scanned,'candidates':[]}
         items=enrich_poly_categories(items)
         scanned += count
         for item in items:
