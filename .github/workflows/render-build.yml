@@ -1,0 +1,15 @@
+name: Render build gate
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --check static/app.js
+      - run: docker build -t marketlab-ci .
