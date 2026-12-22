@@ -1,6 +1,5 @@
 name: Kaggle Engine
 on:
-  pull_request:
   push:
     branches: [main]
     paths: ['.kaggle/approved-sha']
