@@ -1673,7 +1673,7 @@ def automation_search_result():
     result=json.loads(raw) if raw else None
     running=bool(db.exists('marketlab:automation:scan-lock'))
     if result and result['state']=='scanning' and not running:result['state']='interrupted'
-    return {'enabled':enabled,'running':running,'result':result}
+    return {'enabled':enabled,'running':running,'queued':bool(db.exists('marketlab:automation:manual-queued')),'result':result}
 
 @app.post('/api/automation/search-start')
 def automation_search_start(data:dict):
