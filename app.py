@@ -1799,7 +1799,7 @@ def automation_preferences_save(data:dict):
         return prefs
     except (ValueError,KeyError,TypeError) as exc:raise HTTPException(400,str(exc))
 
-app.mount('/',StaticFiles(directory=Path(__file__).parent/'static',html=True),name='static')
+
 
 
 @app.get('/api/kaggle-search/enabled')
@@ -1821,3 +1821,6 @@ def kaggle_search_status(job:str):
 def kaggle_search_stop(data:dict):
     from kaggle_search import cancel
     return cancel(shared_store(),data.get('id'))
+
+# Register catch-all static mount after every API route.
+app.mount('/',StaticFiles(directory=Path(__file__).parent/'static',html=True),name='static')
