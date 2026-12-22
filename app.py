@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='103')
+app=FastAPI(title='MarketLab',version='104')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -1088,6 +1088,7 @@ def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1,include_cate
         db=shared_store()
         from automation_preferences import preferences
         interval=preferences(db)['interval_minutes']*60
+        if cursor and db.get('marketlab:automation:manual-generation')!=search_id:raise HTTPException(409,'Search replaced by a newer search')
         db.set('marketlab:automation:manual-owner',search_id,ex=120)
         db.set('marketlab:automation:manual-activity',str(time.time()),ex=interval+120)
         if not cursor:db.set('marketlab:automation:manual-generation',search_id)
@@ -1645,7 +1646,7 @@ async def automation_run(request: Request, data: dict):
         from starlette.concurrency import run_in_threadpool
         await run_in_threadpool(reconcile_automation_schedule,db,enabled,prefs['interval_minutes'])
     if not enabled:return {'enabled':False}
-    if data.get('timer')!=db.get('marketlab:automation:timer-token'):return {'skipped':'obsolete_timer'}
+    if not data.get('timer') or data.get('timer')!=db.get('marketlab:automation:timer-token'):return {'skipped':'obsolete_timer'}
     from automation_scheduler import reset_timer
     from starlette.concurrency import run_in_threadpool
     await run_in_threadpool(reset_timer,db,prefs['interval_minutes'])
@@ -1687,6 +1688,23 @@ def automation_search_stop(data:dict):
     raw=db.get('marketlab:automation:search-result')
     if raw and json.loads(raw).get('run_id')==data.get('run_id'):
         db.set('marketlab:automation:manual-generation','stop:'+str(time.time_ns()))
+        if db.get('marketlab:automation:enabled')=='1':
+            from automation_scheduler import reset_timer
+            from automation_preferences import preferences
+            reset_timer(db,preferences(db)['interval_minutes'])
+    return {'ok':True}
+
+@app.post('/api/automation/manual-stop')
+def automation_manual_stop(data:dict):
+    db=shared_store()
+    owner=data.get('search_id')
+    if owner and db.get('marketlab:automation:manual-owner')==owner:
+        db.set('marketlab:automation:manual-generation','stop:'+str(time.time_ns()))
+        db.delete('marketlab:automation:manual-owner','marketlab:automation:manual:'+owner)
+        if db.get('marketlab:automation:enabled')=='1':
+            from automation_scheduler import reset_timer
+            from automation_preferences import preferences
+            reset_timer(db,preferences(db)['interval_minutes'])
     return {'ok':True}
 
 @app.get('/api/automation/search-result')
