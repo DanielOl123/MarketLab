@@ -88,13 +88,18 @@ def serve(db,runtime=11*3600):
     thread=threading.Thread(target=renew,daemon=True);thread.start()
     deadline=time.monotonic()+runtime
     try:
+        # Recover jobs left by the previous worker.
+        while db.lmove(P+"processing",P+"queue","RIGHT","LEFT"):
+            if stop.is_set():return
         while not stop.is_set() and time.monotonic()<deadline:
-            entry=db.lpop(P+"queue")
+            entry=db.lmove(P+"queue",P+"processing","LEFT","RIGHT")
             if not entry:
                 stop.wait(15)
                 continue
             k=key(entry);raw=db.get(k+":input")
-            if not raw or db.exists(k+":cancel"):continue
+            if not raw or db.exists(k+":cancel") or db.exists(k+":result"):
+                db.lrem(P+"processing",1,entry)
+                continue
             last_check=0.0
             cancelled=False
             def stopped():
@@ -116,6 +121,7 @@ def serve(db,runtime=11*3600):
             if not stopped() and not db.exists(k+":cancel"):
                 db.set(k+":result",encoded,ex=TTL)
                 if db.exists(k+":cancel"):db.delete(k+":result")
+                db.lrem(P+"processing",1,entry)
     finally:
         stop.set();thread.join(timeout=5)
         if lock.owned():db.delete(P+"ready");lock.release()
