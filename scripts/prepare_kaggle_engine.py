@@ -5,8 +5,44 @@ assert re.fullmatch(r"[0-9a-f]{40}",sha)
 root=Path("/tmp/marketlab-engine")
 root.mkdir(exist_ok=True)
 code=f"""import os, subprocess, sys
-from kaggle_secrets import UserSecretsClient
-os.environ['MARKETLAB_SHARED_REDIS']=UserSecretsClient().get_secret('MARKETLAB_SHARED_REDIS')
+import json, pathlib
+from urllib.parse import urlsplit
+root = pathlib.Path('/kaggle/input')
+values = set()
+formats = set()
+for p in root.rglob('*'):
+    if not p.is_file() or p.stat().st_size > 65536:
+        continue
+    if 'secrets' not in [part.lower() for part in p.parts]:
+        continue
+    try:
+        raw = p.read_text(encoding='utf-8-sig')
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            obj = None
+        candidates = []
+        if isinstance(obj, dict):
+            candidates.append(obj.get('MARKETLAB_SHARED_REDIS'))
+            formats.add('JSON')
+        for line in raw.splitlines():
+            key, sep, val = line.strip().removeprefix('export ').partition('=')
+            if sep and key.strip() == 'MARKETLAB_SHARED_REDIS':
+                candidates.append(val.strip().strip(chr(34)+chr(39)))
+                formats.add('ENV')
+        if p.stem.upper() == 'MARKETLAB_SHARED_REDIS':
+            candidates.append(raw.strip())
+            formats.add('TXT')
+        for val in candidates:
+            if isinstance(val, str) and urlsplit(val).scheme in ('redis', 'rediss') and urlsplit(val).hostname:
+                values.add(val)
+    except Exception:
+        continue
+print('Secrets formats detected:', ','.join(sorted(formats)), flush=True)
+if len(values) != 1:
+    raise RuntimeError('Redis configuration missing or ambiguous')
+os.environ['MARKETLAB_SHARED_REDIS'] = values.pop()
+print('Redis configuration loaded from private dataset', flush=True)
 subprocess.run(['git','clone','https://github.com/DanielOl123/MarketLab.git','/tmp/marketlab'],check=True)
 os.chdir('/tmp/marketlab')
 subprocess.run(['git','checkout','{sha}'],check=True)
