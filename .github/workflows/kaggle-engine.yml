@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
     paths: ['.kaggle/approved-sha']
+  schedule:
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
     inputs:
       first_launch:
@@ -27,7 +29,6 @@ jobs:
       - name: Check credential availability without disclosure
         run: test -n "$KAGGLE_API_TOKEN" || { echo 'Missing MarketLab KAGGLE_API_TOKEN'; exit 1; }
   deploy:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -39,7 +40,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Load approved revision from push
-        if: github.event_name == 'push'
+        if: github.event_name != 'workflow_dispatch'
         run: |
           sha=$(cat .kaggle/approved-sha)
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
@@ -54,18 +55,28 @@ jobs:
       - name: Prepare private notebook
         run: python scripts/prepare_kaggle_engine.py
       - name: Check existing session
+        id: session
         env:
           FIRST_LAUNCH: ${{ inputs.first_launch }}
         run: |
           if kaggle kernels status danya11434/marketlab-engine > /tmp/status 2>&1; then
             cat /tmp/status
-            grep -Eiq 'complete|error|cancelled' /tmp/status
+            if grep -Eiq 'complete|error|cancelled' /tmp/status; then
+              echo 'launch=true' >> "$GITHUB_OUTPUT"
+            elif grep -Eiq 'running|queued|pending|initializing' /tmp/status; then
+              echo 'launch=false' >> "$GITHUB_OUTPUT"
+            else
+              echo 'Unrecognized Kaggle status; refusing duplicate launch' >&2
+              exit 1
+            fi
           else
             cat /tmp/status
             if ! grep -Eiq '404|not found' /tmp/status; then
               test "$FIRST_LAUNCH" = true
               grep -Fq "Permission 'kernels.get' was denied" /tmp/status
             fi
+            echo 'launch=true' >> "$GITHUB_OUTPUT"
           fi
       - name: Deploy reviewed worker
+        if: steps.session.outputs.launch == 'true'
         run: kaggle kernels push -p /tmp/marketlab-engine
