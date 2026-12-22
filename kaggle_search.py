@@ -47,7 +47,12 @@ def status(db,job):
     if redis.call('EXISTS',KEYS[4])==0 then return {'offline',''} end
     return {'pending',''}
     """,4,k+":cancel",k+":result",k+":input",P+"ready")
-    return decode_result(raw) if state=="result" else {"state":state}
+    if state=="result":return decode_result(raw)
+    response={"state":state}
+    if state=="pending":
+        progress=db.get(k+":progress")
+        if progress:response["progress"]=json.loads(progress)
+    return response
 
 def encode_result(result):
     raw=json.dumps(result,allow_nan=False).encode()
@@ -65,8 +70,13 @@ def decode_result(raw):
         return json.loads(data)
     return json.loads(raw)
 
-def scan(q,filters,stopped,page_fn,sort_fn,config):
+def scan(q,filters,stopped,page_fn,sort_fn,config,progress=None):
     found={};cursor="";seen=set();scanned=0
+    began=time.monotonic();unit=None;pages=0
+    def report(stage):
+        elapsed=max(0,time.monotonic()-began)
+        if progress:progress({"stage":stage,"scanned":scanned,"matches":len(found),"unit":unit,"pages":pages,"elapsed":round(elapsed,1),"rate":round(scanned/max(elapsed,.001),1)})
+    report("scanning")
     while True:
         if stopped():return None
         started=time.monotonic()
@@ -87,6 +97,8 @@ def scan(q,filters,stopped,page_fn,sort_fn,config):
                 item={**rep,"matched_position_ids":ids,"match_count":len(ids),"contracts":list(contracts.values())}
             found[ident]=item
         scanned+=page.get("scanned",0)
+        unit=page.get("scan_unit","events");pages+=1
+        report("scanning")
         cursor=page.get("next_cursor")
         if not cursor:break
         if cursor in seen:raise RuntimeError("Repeated cursor")
@@ -95,6 +107,7 @@ def scan(q,filters,stopped,page_fn,sort_fn,config):
         while time.monotonic()<until:
             if stopped():return None
             time.sleep(min(.2,max(0,until-time.monotonic())))
+    report("finalizing")
     return {"state":"done","items":list(found.values()) if config.get("api_order") else sort_fn(found.values(),config),"scanned":scanned}
 
 def serve(db,runtime=11*3600):
@@ -147,7 +160,20 @@ def serve(db,runtime=11*3600):
                 return cancelled
             try:
                 data=json.loads(raw)
-                result=scan(**data,stopped=stopped,page_fn=_discover_poly_page,sort_fn=discovery_sort,config=discovery_config(data["filters"],"polymarket"))
+                last_report=-1e9
+                def publish(p):
+                    nonlocal last_report
+                    now=time.monotonic()
+                    if p["stage"]=="scanning" and now-last_report<2:return
+                    try:
+                        db.eval("""
+                        if redis.call('GET',KEYS[1])==ARGV[1] and redis.call('EXISTS',KEYS[2])==0 and redis.call('EXISTS',KEYS[3])==1 then
+                            redis.call('SET',KEYS[4],ARGV[2],'EX',ARGV[3])
+                        end
+                        """,4,P+"lock",k+":cancel",k+":input",k+":progress",lock.local.token,json.dumps(p),TTL)
+                        last_report=now
+                    except Exception:pass # Telemetry must not interrupt search.
+                result=scan(**data,progress=publish,stopped=stopped,page_fn=_discover_poly_page,sort_fn=discovery_sort,config=discovery_config(data["filters"],"polymarket"))
                 if result is None:
                     if cancelled:
                         db.lrem(P+"processing",1,entry)
