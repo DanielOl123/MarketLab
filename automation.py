@@ -106,6 +106,8 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
             for signal in candidates.values():
                 event=events[signal['event_id']]
                 signal['event_label']=event['label']
+                signal['event_metrics']=event['discovery_metrics']
+                signal['matching_contract']=event.get('matching_contract')
                 signal['contracts']=event['contracts']
                 signal['filters']=config['filters']
             return {'complete': True, 'scanned': scanned, 'pages': page + 1,
