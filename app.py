@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='97')
+app=FastAPI(title='MarketLab',version='98')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -1633,7 +1633,7 @@ async def automation_run(request: Request, data: dict):
     if db.get('marketlab:automation:schedule-sync') != f"{int(enabled)}:{prefs['interval_minutes']}":
         from starlette.concurrency import run_in_threadpool
         await run_in_threadpool(reconcile_automation_schedule,db,enabled,prefs['interval_minutes'])
-    if not enabled:
+    if not enabled and not data.get('immediate'):
         return {'enabled': False}
     if request.url.path.endswith('/scan') and not data.get('immediate') and (int(time.time())//60)%prefs['interval_minutes'] >= 5:
         return {'skipped':True}
@@ -1653,7 +1653,7 @@ async def automation_run(request: Request, data: dict):
         db.delete('marketlab:automation:progress')
         db.hset('marketlab:automation:progress',mapping={'started':time.time(),'scanned':0,'events':0,'positions':0,'pages':0,'sent':0,'scheduled':0})
         db.set('marketlab:automation:stage','scanning')
-        result=await run_in_threadpool(run_cycle, db, schedule=request.url.path.endswith('/scan'))
+        result=await run_in_threadpool(run_cycle, db, schedule=request.url.path.endswith('/scan'), manual=bool(data.get('immediate')))
         db.hset('marketlab:automation:progress','finished',time.time())
         db.set('marketlab:automation:stage','waiting')
         return result
@@ -1671,7 +1671,6 @@ def automation_search_result():
     session=db.get('marketlab:automation:started')
     raw=db.get('marketlab:automation:search-result')
     result=json.loads(raw) if raw else None
-    if result and result.get('session')!=session:result=None
     running=bool(db.exists('marketlab:automation:scan-lock'))
     if result and result['state']=='scanning' and not running:result['state']='interrupted'
     return {'enabled':enabled,'running':running,'result':result}
@@ -1679,7 +1678,6 @@ def automation_search_result():
 @app.post('/api/automation/search-start')
 def automation_search_start(data:dict):
     db=shared_store()
-    if db.get('marketlab:automation:enabled')!='1':return {'enabled':False}
     if db.exists('marketlab:automation:scan-lock'):return {'enabled':True,'joined':True}
     q=data.get('q','')
     if not isinstance(q,str) or len(q)>100:raise HTTPException(400,'Invalid query')
