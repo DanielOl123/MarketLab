@@ -26,8 +26,8 @@ def collect(db,search_id,q,filters,cursor,result):
     db.delete(key)
     if db.get('marketlab:automation:manual-owner')==search_id:db.delete('marketlab:automation:manual-owner')
     if db.get('marketlab:automation:enabled')=='1':
-        from automation_scheduler import publish_recheck
-        try:publish_recheck(time.time()+preferences(db)['interval_minutes']*60+1)
+        from automation_scheduler import reset_timer
+        try:reset_timer(db,preferences(db)['interval_minutes'])
         except Exception:pass
     return state if db.get('marketlab:automation:enabled')=='1' else None
 
@@ -57,4 +57,4 @@ def notify(db,state):
         if ready and active():send_signal(db,ready,now=time.time(),dedup=prefs['dedup'])
     for slot in sorted(slots):
         if not active():return
-        publish_recheck(slot)
+        pass # Periodic timer revalidates signals; no extra wakeups.
