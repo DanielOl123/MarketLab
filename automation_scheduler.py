@@ -32,8 +32,9 @@ def run_cycle(db, *, schedule=True, clock=time.time, manual=False):
     from automation_preferences import preferences
     prefs = preferences(db)
     session=db.get('marketlab:automation:started')
+    generation=db.get('marketlab:automation:manual-generation')
     def active():
-        return db.get('marketlab:automation:enabled')=='1'
+        return db.get('marketlab:automation:enabled')=='1' and not db.get('marketlab:automation:manual-owner') and db.get('marketlab:automation:manual-generation')==generation
     if not manual and not active(): return {'stopped':True}
     db.set('marketlab:automation:stage','scanning')
     result = scan(db, clock=clock)
