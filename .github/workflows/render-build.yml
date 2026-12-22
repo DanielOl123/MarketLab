@@ -14,3 +14,11 @@ jobs:
       - run: node --check static/app.js
       - run: docker build -t marketlab-ci .
       - run: docker run --rm marketlab-ci python -m unittest discover -s tests -p test_kaggle_search.py
+      - run: docker run -d --name marketlab-test-redis redis:7-alpine
+      - run: |
+          for i in $(seq 1 30); do
+            if docker exec marketlab-test-redis redis-cli ping; then break; fi
+            sleep 1
+          done
+          docker exec marketlab-test-redis redis-cli ping | grep PONG
+      - run: docker run --rm --network container:marketlab-test-redis -e MARKETLAB_TEST_REDIS=redis://127.0.0.1:6379/0 marketlab-ci python -m unittest discover -s tests -p test_kaggle_search.py
