@@ -24,6 +24,11 @@ def collect(db,search_id,q,filters,cursor,result):
         db.set(key,json.dumps(state),ex=1800)
         return None
     db.delete(key)
+    if db.get('marketlab:automation:manual-owner')==search_id:db.delete('marketlab:automation:manual-owner')
+    if db.get('marketlab:automation:enabled')=='1':
+        from automation_scheduler import publish_recheck
+        try:publish_recheck(time.time()+preferences(db)['interval_minutes']*60+1)
+        except Exception:pass
     return state if db.get('marketlab:automation:enabled')=='1' else None
 
 def notify(db,state):
