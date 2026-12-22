@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='100')
+app=FastAPI(title='MarketLab',version='101')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -1084,6 +1084,13 @@ def discovery_memory_delay():
 @app.get('/api/polymarket/discover')
 def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1,include_categories:bool=False,search_id:str='',background_tasks:BackgroundTasks=None):
     global _poly_last_scan
+    if search_id and re.fullmatch(r'[a-zA-Z0-9-]{16,64}',search_id):
+        db=shared_store()
+        from automation_preferences import preferences
+        interval=preferences(db)['interval_minutes']*60
+        db.set('marketlab:automation:manual-owner',search_id,ex=120)
+        db.set('marketlab:automation:manual-activity',str(time.time()),ex=interval+120)
+        if not cursor:db.set('marketlab:automation:manual-generation',search_id)
     with _poly_discovery_lock:
         key=(q,filters,cursor,batch,include_categories)
         now=time.monotonic()
@@ -1639,6 +1646,11 @@ async def automation_run(request: Request, data: dict):
         await run_in_threadpool(reconcile_automation_schedule,db,enabled,prefs['interval_minutes'])
     if not enabled and not data.get('immediate'):
         return {'enabled': False}
+    if db.get('marketlab:automation:manual-owner'):
+        return {'skipped':'manual_search'}
+    last=float(db.get('marketlab:automation:manual-activity') or 0)
+    if time.time()<last+prefs['interval_minutes']*60:
+        return {'skipped':'manual_interval'}
     if request.url.path.endswith('/scan') and not data.get('immediate') and (int(time.time())//60)%prefs['interval_minutes'] >= 5:
         return {'skipped':True}
     try:
