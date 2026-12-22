@@ -523,15 +523,6 @@ window.addEventListener('resize',redraw);if('ResizeObserver'in window)new Resize
 
 const savedType=read('chartType','candle');if([...$('chartType').options].some(o=>o.value===savedType))$('chartType').value=savedType;const storedSource=read('currentSource',legacyMarket?.source||'kraken');const initialSource=Object.hasOwn(sourceConfig,storedSource)?storedSource:'kraken';resetView();updatePresetMenu();renderWatch();openSource(initialSource);
 
-}
-initializeMarketLab().catch(e=>console.error('MarketLab initialization failed',e));
-
-// Reset the server timer on foreground entry and departure, without polling.
-function resetAutomationActivity(){fetch('/api/automation/activity',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',keepalive:true}).catch(()=>{})}
-document.addEventListener('visibilitychange',resetAutomationActivity);
-window.addEventListener('pagehide',resetAutomationActivity);
-resetAutomationActivity();
-
 let backgroundRun=null,ignoredBackgroundRun=null,backgroundRendered=new Map(),backgroundPolling=false,backgroundUpdated=0;
 async function followBackgroundSearch(){
  if(document.hidden||discoverySource!=='polymarket'||discoveryController||backgroundPolling)return;
@@ -553,3 +544,38 @@ async function followBackgroundSearch(){
 setInterval(followBackgroundSearch,5000);
 document.addEventListener('visibilitychange',followBackgroundSearch);
 followBackgroundSearch();
+
+let remoteSyncBusy=false;
+async function syncRemoteSettings(){
+ if(document.hidden||embedded||remoteSyncBusy||sharedBusy||Object.keys(sharedPending).length)return;
+ remoteSyncBusy=true;
+ try{
+  const response=await fetch('/api/shared-settings',{cache:'no-store'});
+  if(!response.ok)return;
+  const {settings}=await response.json();
+  if(sharedBusy||Object.keys(sharedPending).length)return;
+  const changed=[];
+  for(const [k,v] of Object.entries(settings)){
+   if(!sharedKey.test(k))continue;
+   const value=JSON.stringify(v);
+   if(localStorage.getItem(k)!==value){localStorage.setItem(k,value);changed.push(k)}
+  }
+  if(changed.includes(prefix+'discovery-v2-'+discoverySource)){loadDiscoverySettings(discoverySource);renderDiscoverySettings();updateDiscoveryButtons()}
+  if(changed.includes(prefix+'automationSearchQuery')&&discoverySource==='polymarket'&&document.activeElement!==$('query'))$('query').value=rawRead('automationSearchQuery','');
+  if(changed.includes(prefix+'resultSortPreferences')){
+   const p=rawRead('resultSortPreferences',{});if(p.key)$('resultSortKey').value=p.key;
+   const c=resultSortContext;if(c&&c.gen===searchId)showDiscoveryEvents(...c.args);
+  }
+ }catch(e){}finally{remoteSyncBusy=false}
+}
+setInterval(syncRemoteSettings,3000);
+document.addEventListener('visibilitychange',syncRemoteSettings);
+
+}
+initializeMarketLab().catch(e=>console.error('MarketLab initialization failed',e));
+
+// Reset the server timer on foreground entry and departure, without polling.
+function resetAutomationActivity(){fetch('/api/automation/activity',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',keepalive:true}).catch(()=>{})}
+document.addEventListener('visibilitychange',resetAutomationActivity);
+window.addEventListener('pagehide',resetAutomationActivity);
+resetAutomationActivity();
