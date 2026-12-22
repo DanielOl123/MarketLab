@@ -70,7 +70,7 @@ from pathlib import Path
 from app import app
 static=Path(__file__).resolve().parents[1]/'static'
 html=(static/'index.html').read_text()
-assert '<small>v'+app.version+'</small>' in html and '<footer>' not in html and 'Research workspace' not in html
+assert '<small>'+app.version+'</small>' in html and '<footer>' not in html and 'Research workspace' not in html
 manifest=json.loads((static/'manifest.webmanifest').read_text())
 assert manifest['name']=='MarketLab' and manifest['display']=='standalone'
 for n in (192,512):
@@ -237,7 +237,7 @@ assert html.count('id="discoverSearch"')==1 and 'id="discoverStop"' not in html 
 assert "b.textContent=running?'Stop':'Search'" in js
 assert "if(discoveryRunning){cancelDiscovery();return}" in js
 assert 'function cancelDiscovery(){clearTimeout(searchTimer);++searchId;stopDiscoveryUI();' in js
-assert 'setDiscoveryRunning(true);' in js and 'finally{if(activeManualSearch===manualSearchId)activeManualSearch=null;if(gen===searchId)stopDiscoveryUI()}' in js
+assert 'setDiscoveryRunning(true);' in js and 'finally{if(gen===searchId)stopDiscoveryUI()}' in js
 print('SINGLE SEARCH STOP BUTTON CHECK: passed')
 
 # Verify earliest end excludes overdue/unknown contracts and exposes metrics from one matching contract.
