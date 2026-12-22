@@ -1,6 +1,9 @@
 name: Kaggle Engine
 on:
   pull_request:
+  push:
+    branches: [main]
+    paths: ['.kaggle/approved-sha']
   workflow_dispatch:
     inputs:
       first_launch:
@@ -25,7 +28,7 @@ jobs:
       - name: Check credential availability without disclosure
         run: test -n "$KAGGLE_API_TOKEN" || { echo 'Missing MarketLab KAGGLE_API_TOKEN'; exit 1; }
   deploy:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -34,6 +37,14 @@ jobs:
       APPROVED_SHA: ${{ inputs.approved_sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Load approved revision from push
+        if: github.event_name == 'push'
+        run: |
+          sha=$(cat .kaggle/approved-sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "APPROVED_SHA=$sha" >> "$GITHUB_ENV"
       - name: Validate credentials and revision
         run: |
           test -n "$KAGGLE_API_TOKEN" || { echo "Missing MarketLab KAGGLE_API_TOKEN secret"; exit 1; }
