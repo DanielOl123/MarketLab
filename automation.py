@@ -53,6 +53,9 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
     session=db.get('marketlab:automation:started')
     def active():
         return db.get('marketlab:automation:enabled')=='1' and db.get('marketlab:automation:started')==session
+    generation=db.get('marketlab:automation:manual-generation')
+    def preempted():
+        return bool(db.get('marketlab:automation:manual-owner')) or db.get('marketlab:automation:manual-generation')!=generation
     config = load_config(db, prefs)
     query=json.loads(db.hget(SETTINGS_KEY,'ml4-automationSearchQuery') or '""')
     if query: config['api_order']=False
@@ -68,8 +71,13 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
     reported = 0
     snapshot('scanning')
     for page in range(max_pages):
+        if preempted():return {'stopped':True,'scanned':scanned,'candidates':[]}
         now = clock()
-        items, next_cursor, count = poly_discovery_page(query, config, cursor, now)
+        from app import _poly_discovery_lock
+        with _poly_discovery_lock:
+            if preempted():return {'stopped':True,'scanned':scanned,'candidates':[]}
+            items, next_cursor, count = poly_discovery_page(query, config, cursor, now)
+        if preempted():return {'stopped':True,'scanned':scanned,'candidates':[]}
         items=enrich_poly_categories(items)
         scanned += count
         for item in items:
