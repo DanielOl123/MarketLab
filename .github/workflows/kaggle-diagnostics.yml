@@ -1,0 +1,40 @@
+name: Kaggle Diagnostics
+on:
+  push:
+    branches: [main]
+    paths: ['.kaggle/diagnostics', '.github/workflows/kaggle-diagnostics.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: marketlab-kaggle-diagnostics
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - run: pip install kaggle
+      - name: Inspect worker without restarting
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$KAGGLE_API_TOKEN"
+          kaggle kernels status danya11434/marketlab-engine
+          mkdir -p /tmp/kaggle-diagnostics
+          if kaggle kernels output danya11434/marketlab-engine -p /tmp/kaggle-diagnostics; then
+            python - <<'PY'
+          import pathlib, re
+          for p in pathlib.Path('/tmp/kaggle-diagnostics').rglob('*.log'):
+              print('Log:', p.name)
+              for line in p.read_text(errors='replace').splitlines()[-100:]:
+                  # Only publish allowlisted diagnostic markers, never raw logs.
+                  for marker in ('Redis connected','Heartbeat failed','Worker already active','Redis configuration missing','ModuleNotFoundError','ImportError','ConnectionError','TimeoutError','AuthenticationError','PermissionError','SecretNotFound','BackendError','CalledProcessError','HTTPException','Traceback','get_secret','UserSecretsClient','No matching distribution found','Could not resolve host','SyntaxError','AttributeError','ValueError','RuntimeError'):
+                      if marker in line:
+                          print(marker)
+          PY
+          else
+            echo 'Notebook output unavailable; inspect kernel status above.'
+          fi
