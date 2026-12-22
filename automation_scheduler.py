@@ -27,14 +27,14 @@ def publish_recheck(due, *, now=None, post=requests.post):
         raise RuntimeError('QStash publish failed') from None
     return slot
 
-def run_cycle(db, *, schedule=True, clock=time.time):
+def run_cycle(db, *, schedule=True, clock=time.time, manual=False):
     # A full fresh scan revalidates filters, prices and market status.
     from automation_preferences import preferences
     prefs = preferences(db)
     session=db.get('marketlab:automation:started')
     def active():
-        return db.get('marketlab:automation:enabled')=='1' and db.get('marketlab:automation:started')==session
-    if not active(): return {'stopped':True}
+        return db.get('marketlab:automation:enabled')=='1'
+    if not manual and not active(): return {'stopped':True}
     db.set('marketlab:automation:stage','scanning')
     result = scan(db, clock=clock)
     if result.get('stopped') or not active(): return {'stopped':True}
