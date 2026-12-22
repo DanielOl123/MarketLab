@@ -111,7 +111,11 @@ def get(url,params=None):
         if not hasattr(_gamma_connections,'session'):
             _gamma_connections.session=requests.Session()
         requester=_gamma_connections.session
-    r=requester.get(url,params=params,timeout=(4,9),headers={'Accept':'application/json','User-Agent':'MarketLab/0.6'});r.raise_for_status()
+    r=requester.get(url,params=params,timeout=(4,9),headers={'Accept':'application/json','User-Agent':'MarketLab/0.6'})
+    if os.getenv('MARKETLAB_KAGGLE_FAST')=='1' and url.endswith(('/markets/keyset','/events/keyset')) and (params or {}).get('limit',0)>100 and r.status_code in (400,422):
+        params={**params,'limit':100}
+        r=requester.get(url,params=params,timeout=(4,9),headers={'Accept':'application/json','User-Agent':'MarketLab/0.6'})
+    r.raise_for_status()
     if url.endswith('/markets/keyset') and (params or {}).get('order') and r.headers.get('X-Order-Fallback'):
         raise ValueError('Polymarket rejected end-date ordering' if params['order']=='endDate' else 'Polymarket rejected requested API ordering')
     return r.json()
@@ -734,7 +738,7 @@ def enrich_poly_categories(items):
         return result
     if not items:return items
     # Executor.map preserves original API ordering. Only displayed matches are enriched.
-    with ThreadPoolExecutor(max_workers=min(2,len(items))) as pool:
+    with ThreadPoolExecutor(max_workers=min(16 if os.getenv('MARKETLAB_KAGGLE_FAST')=='1' and discovery_memory_delay()<1000 else 2,len(items))) as pool:
         return list(pool.map(enrich,items))
 
 def metric_matches(metrics,filters,now):
@@ -906,11 +910,14 @@ def merge_market_discovery(old,new,config):
     representative=old if config.get('api_order') else discovery_sort([old,new],config)[0]
     ids=sorted(set(old['matched_position_ids'])|set(new['matched_position_ids']))
     return {**representative,'matched_position_ids':ids,'match_count':len(ids),'contracts':merge_discovery_contracts(old.get('contracts',[]),new.get('contracts',[]))}
+def discovery_page_limit():
+    return 500 if os.getenv('MARKETLAB_KAGGLE_FAST')=='1' and discovery_memory_delay()<1000 else 100
+
 def poly_market_discovery_page(config,cursor,now):
     import json
     after,since,last=market_discovery_cursor(cursor,now)
     iso=lambda ts:datetime.fromtimestamp(ts,timezone.utc).isoformat()
-    params={'closed':'false','limit':100,'order':'endDate','ascending':'true','end_date_min':iso(since)}
+    params={'closed':'false','limit':discovery_page_limit(),'order':'endDate','ascending':'true','end_date_min':iso(since)}
     cutoff=since+config['filters']['end']*86400 if 'end' in config['filters'] else None
     if cutoff is not None:params['end_date_max']=iso(cutoff)
     if 'category' in config['filters']:params['include_tag']='true'
@@ -980,7 +987,7 @@ def poly_api_discovery_page(q,config,cursor,now):
         state=json.loads(cursor);since=discovery_number(state['since']);after=state['after'];last=state['last']
         if since is None or since>now+60 or not isinstance(after,str) or not after or state.get('order')!=order or state.get('asc')!=asc or not isinstance(last,(list,type(None))) or (last is not None and len(last)!=len(keys)):raise ValueError('Invalid API cursor')
     iso=lambda ts:datetime.fromtimestamp(ts,timezone.utc).isoformat()
-    params={'closed':'false','limit':100,'order':order,'ascending':str(asc).lower(),'end_date_min':iso(since)}
+    params={'closed':'false','limit':discovery_page_limit(),'order':order,'ascending':str(asc).lower(),'end_date_min':iso(since)}
     cutoff=since+config['filters']['end']*86400 if 'end' in config['filters'] else None
     if cutoff is not None:params['end_date_max']=iso(cutoff)
     if 'category' in config['filters']:params['include_tag']='true'
@@ -1053,7 +1060,7 @@ def poly_discovery_page(q,config,cursor,now):
         pagination=data.get('pagination') or {}
         next_cursor=str(page+1) if pagination.get('hasMore') and events else None
     else:
-        params={'closed':'false','limit':100,'order':'id','ascending':'true'}
+        params={'closed':'false','limit':discovery_page_limit(),'order':'id','ascending':'true'}
         if cursor:params['after_cursor']=cursor
         data=get('https://gamma-api.polymarket.com/events/keyset',params)
         events=data['events'];next_cursor=data.get('next_cursor') or None
@@ -1080,7 +1087,7 @@ def discovery_memory_delay():
             if ratio>=0.85:return 2000
             if ratio>=0.70:return 1000
     except (OSError,ValueError):pass
-    return 650
+    return 100 if os.getenv('MARKETLAB_KAGGLE_FAST')=='1' else 650
 
 
 @app.get('/api/polymarket/discover')
