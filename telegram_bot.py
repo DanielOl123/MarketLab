@@ -12,40 +12,66 @@ class TelegramDeliveryError(RuntimeError):
 def format_event(signal, now):
     from datetime import datetime
     from zoneinfo import ZoneInfo
+    from html import escape
+    from search_progress import live_remaining
+    from app import discovery_time
     tz=ZoneInfo('Europe/Berlin')
-    def num(v):
-        return f'{v:,.2f}'.rstrip('0').rstrip('.') if isinstance(v,(int,float)) else '—'
+    def num(v,d=2):
+        return f'{v:,.{d}f}'.rstrip('0').rstrip('.') if isinstance(v,(int,float)) else '—'
     def money(v):
         if not isinstance(v,(int,float)):return '—'
         for n,s in ((1e9,'B'),(1e6,'M'),(1e3,'K')):
-            if abs(v)>=n:return chr(36)+f'{v/n:.1f}'.rstrip('0').rstrip('.')+s
+            if abs(v)>=n:return chr(36)+num(v/n,1)+s
         return chr(36)+num(v)
     def end_label(v):
         try:
+            if len(v)==10:return datetime.fromisoformat(v).strftime('%d.%m')
             d=datetime.fromisoformat(v.replace('Z','+00:00')).astimezone(tz)
-            return d.strftime('%H:%M' if d.date()==datetime.fromtimestamp(now,tz).date() else '%d.%m %H:%M')
+            today=datetime.fromtimestamp(now,tz)
+            return d.strftime('%H:%M' if d.date()==today.date() else '%d.%m %H:%M' if d.year==today.year else '%d.%m.%Y %H:%M')
         except (ValueError,TypeError,AttributeError):return '—'
-    lines=[signal['event_label']]
-    for c in signal['contracts']:
-        m=c['discovery_metrics'];p=c['positions'];prices=[x['price']*100 for x in p if isinstance(x.get('price'),(int,float))]
+    def meta(m,p):
+        prices=[x['price']*100 for x in p if isinstance(x.get('price'),(int,float))]
         price=(num(min(prices))+('–'+num(max(prices)) if min(prices)!=max(prices) else '')+'%') if prices else '—'
-        values={'volume':'Vol: '+money(m.get('volume24h')),'end':end_label(m.get('end_date')),'price':'Price: '+price,'spread':'Spread: '+num(m.get('spread_cents'))+'¢','liquidity':'Liquidity: '+money(m.get('liquidity')),'change':'Change 24h: '+num(m.get('change'))+' pp'}
-        lines.extend(['',c['question']])
-        status=m.get('priority_label')
-        if status:
-            parts=[status]
-            if status=='Live':
-                d=m.get('sports_initial') or {};elapsed=str(d.get('elapsed') or '');period=str(d.get('period') or '')
-                if d.get('score') is not None:parts.append(str(d['score']))
-                minute=elapsed.rstrip("'′")
-                if period.upper() in ('HT','HALFTIME'):parts.append('HT (50%)')
-                elif period.upper() in ('1H','2H') and minute.isdigit() and int(minute)<=90:parts.append(f'{minute}′ ({int(int(minute)*100/90+0.5)}%)')
-                elif elapsed or period:parts.append(' '.join(x for x in (period,elapsed) if x))
-            lines.append(' · '.join(parts))
-        lines.append(' · '.join([m.get('sport_label') or m.get('category') or 'Unknown']+[values[k] for k in ('volume','end','price','spread','liquidity','change') if k in signal['filters']]))
-        url=next((x.get('market_url') for x in p if x.get('market_url')),None)
-        if url and urlparse(url).scheme=='https' and urlparse(url).hostname in ('polymarket.com','www.polymarket.com'):lines.append(url)
-        lines.extend(str(x.get('outcome') or 'Unknown')+' · '+(num(x['price']*100)+'%' if isinstance(x.get('price'),(int,float)) else '—') for x in p)
+        values={'volume':'Vol: '+money(m.get('volume24h')),'end':end_label(m.get('end_date')),'price':'Price: '+price,'spread':'Spread: '+(num(m['spread_cents'],4)+'¢' if isinstance(m.get('spread_cents'),(int,float)) else '—'),'liquidity':'Liquidity: '+money(m.get('liquidity')),'change':'Change 24h: '+(num(m['change'])+' pp' if isinstance(m.get('change'),(int,float)) else '—')}
+        status=m.get('priority_label') or ''
+        parts=[status]
+        if status=='Live':
+            d=m.get('sports_initial') or {};elapsed=str(d.get('elapsed') or '');period=str(d.get('period') or '').upper()
+            remaining=live_remaining(m)
+            pct='—' if remaining is None else str(100-remaining)+'%'
+            if d.get('score') is not None:parts.append(str(d['score']))
+            minute=elapsed.rstrip("'′")
+            clock='HT' if period in ('HT','HALFTIME') else minute+'′' if period in ('1H','2H') and minute.isdigit() else ' '.join(x for x in (period,elapsed) if x)
+            parts.append(clock+' ('+pct+')' if clock else pct)
+            if d.get('ended') is True:parts.append('Ended')
+        else:
+            start,end=discovery_time(m.get('start_date')),discovery_time(m.get('end_date'))
+            if end is None:parts.append('Remaining: —')
+            elif status in ('Awaiting Resolution','Overdue') or now>=end:
+                parts.append('(100%)')
+                late=max(0,int(now-end))
+                if late:parts.append('+'+(f'{late//86400}d {late%86400//3600}h' if late>=86400 else f'{late//3600}h {late%3600//60}m' if late>=3600 else f'{late//60}m'))
+            elif start is None or start>=end:parts.append('Remaining: —')
+            else:parts.append('('+str(int(max(0,min(100,100*(now-start)/(end-start)))+0.5))+'%)')
+        return [escape(' · '.join(filter(None,parts))),escape(' · '.join([m.get('sport_label') or m.get('category') or 'Unknown']+[values[k] for k in ('volume','end','price','spread','liquidity','change') if k in signal['filters']]))]
+    def link(positions):
+        for p in positions:
+            url=p.get('market_url') or ''
+            if urlparse(url).scheme=='https' and urlparse(url).hostname in ('polymarket.com','www.polymarket.com'):
+                return '<a href="'+escape(url,quote=True)+'">Polymarket ↗</a>'
+        return ''
+    contracts=signal['contracts']
+    representative=next((c for c in contracts if c['market_id']==signal.get('matching_contract')),contracts[0])
+    lines=['<b>'+escape(signal['event_label'])+'</b>',*meta(signal.get('event_metrics') or representative['discovery_metrics'],representative['positions'])]
+    url=link(representative['positions']) or link([p for c in contracts for p in c['positions']])
+    if url:lines.append(url)
+    for c in contracts:
+        p=c['positions']
+        lines.extend(['','<b>'+escape(c['question'])+'</b>',*meta(c['discovery_metrics'],p)])
+        lines.extend(escape(str(x.get('outcome') or 'Unknown')+' '+(num(x['price']*100)+'%' if isinstance(x.get('price'),(int,float)) else '—')) for x in p)
+        url=link(p)
+        if url:lines.append(url)
     return '\n'.join(lines)
 
 def format_signal(signal, now=None):
@@ -86,7 +112,7 @@ def send_signal(db, signal, *, now=None, post=requests.post, dedup=True):
         return 'duplicate_or_pending'
     try:
         response = post(f'https://api.telegram.org/bot{token}/sendMessage',
-            json={'chat_id': chat, 'text': message,
+            json={'chat_id': chat, 'text': message, **({'parse_mode':'HTML'} if signal.get('contracts') else {}),
                   'link_preview_options': {'is_disabled': True}}, timeout=(5, 15))
         payload = response.json()
     except (requests.RequestException, ValueError):
