@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from engine import frame,indicators,clean,backtest
 
-app=FastAPI(title='MarketLab',version='107')
+app=FastAPI(title='MarketLab',version='108')
 
 import base64, binascii, secrets, threading
 from collections import deque, OrderedDict
@@ -1793,3 +1793,24 @@ def automation_preferences_save(data:dict):
     except (ValueError,KeyError,TypeError) as exc:raise HTTPException(400,str(exc))
 
 app.mount('/',StaticFiles(directory=Path(__file__).parent/'static',html=True),name='static')
+
+
+@app.get('/api/kaggle-search/enabled')
+def kaggle_search_enabled():
+    return {'enabled':os.getenv('MARKETLAB_SEARCH_ENGINE')=='kaggle'}
+
+@app.post('/api/kaggle-search/start')
+def kaggle_search_start(data:dict):
+    from kaggle_search import submit
+    if os.getenv('MARKETLAB_SEARCH_ENGINE')!='kaggle':raise HTTPException(503,'Kaggle search disabled')
+    return submit(shared_store(),data)
+
+@app.get('/api/kaggle-search/status/{job}')
+def kaggle_search_status(job:str):
+    from kaggle_search import status
+    return status(shared_store(),job)
+
+@app.post('/api/kaggle-search/stop')
+def kaggle_search_stop(data:dict):
+    from kaggle_search import cancel
+    return cancel(shared_store(),data.get('id'))
