@@ -1,8 +1,11 @@
-name: Render build gate
+name: MarketLab CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, automation-bot, automation-settings]
+concurrency:
+  group: marketlab-ci-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -22,3 +25,16 @@ jobs:
           done
           docker exec marketlab-test-redis redis-cli ping | grep PONG
       - run: docker run --rm --network container:marketlab-test-redis -e MARKETLAB_TEST_REDIS=redis://127.0.0.1:6379/0 marketlab-ci python -m unittest discover -s tests -p test_kaggle_search.py
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt pytest httpx httpx2
+      - run: python -m compileall -q app.py automation.py automation_scheduler.py telegram_bot.py
+      - run: node --check static/automation-ui.js
+      - run: python -m unittest discover -s tests -p 'test_automation.py' -v
+      - run: python -m unittest discover -s tests -p 'test_telegram_bot.py' -v
+      - run: python -m pytest tests/test_engine.py -v
