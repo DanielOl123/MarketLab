@@ -34,7 +34,7 @@ def format_event(signal, now):
         prices=[x['price']*100 for x in p if isinstance(x.get('price'),(int,float))]
         price=(num(min(prices))+('–'+num(max(prices)) if min(prices)!=max(prices) else '')+'%') if prices else '—'
         values={'volume':'Vol: '+money(m.get('volume24h')),'end':end_label(m.get('end_date')),'price':'Price: '+price,'spread':'Spread: '+(num(m['spread_cents'],4)+'¢' if isinstance(m.get('spread_cents'),(int,float)) else '—'),'liquidity':'Liquidity: '+money(m.get('liquidity')),'change':'Change 24h: '+(num(m['change'])+' pp' if isinstance(m.get('change'),(int,float)) else '—')}
-        status=m.get('priority_label') or ''
+        status=m.get('priority_label') or m.get('notification_status') or ''
         parts=[status]
         if status=='Live':
             d=m.get('sports_initial') or {};elapsed=str(d.get('elapsed') or '');period=str(d.get('period') or '').upper()
