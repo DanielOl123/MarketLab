@@ -104,17 +104,49 @@ async def protect(request: Request, call_next):
 
 
 _gamma_connections=threading.local()
+_gamma_state_lock=threading.Lock()
+_gamma_cooldown=0.0
+_gamma_next_request=0.0
+
+def gamma_request(requester,url,params,fast):
+    global _gamma_cooldown,_gamma_next_request
+    headers={'Accept':'application/json','User-Agent':'MarketLab/0.6'}
+    for attempt in range(3 if fast else 1):
+        if fast:
+            # 20 starts/sec across all worker threads; 429 slows every thread.
+            with _gamma_state_lock:
+                now=time.monotonic()
+                slot=max(now,_gamma_cooldown,_gamma_next_request)
+                if slot-now>30:raise RuntimeError('Polymarket rate-limit cooldown')
+                _gamma_next_request=slot+.05
+            time.sleep(max(0,slot-now))
+        try:
+            r=requester.get(url,params=params,timeout=(4,9),headers=headers)
+        except (requests.Timeout,requests.ConnectionError):
+            if not fast or attempt==2:raise
+            time.sleep(.5*2**attempt)
+            continue
+        if not fast or r.status_code not in (429,500,502,503,504):return r
+        delay=.5*2**attempt
+        if r.status_code==429:
+            try:delay=max(delay,float(r.headers.get('Retry-After','2')))
+            except (TypeError,ValueError):delay=max(delay,2)
+            if not math.isfinite(delay):delay=2
+            with _gamma_state_lock:_gamma_cooldown=max(_gamma_cooldown,time.monotonic()+max(2,delay))
+        if attempt==2 or delay>30:return r
+        time.sleep(delay)
+    return r
+
 def get(url,params=None):
-    # Reuse the Gamma HTTPS connection within each worker; never share sessions across threads.
+    # A persistent executor keeps the thread-local HTTPS connections alive across pages.
+    gamma=url.startswith('https://gamma-api.polymarket.com/')
+    fast=gamma and os.getenv('MARKETLAB_KAGGLE_FAST')=='1'
     requester=requests
-    if url.startswith('https://gamma-api.polymarket.com/'):
+    if gamma:
         if not hasattr(_gamma_connections,'session'):
             _gamma_connections.session=requests.Session()
         requester=_gamma_connections.session
-    r=requester.get(url,params=params,timeout=(4,9),headers={'Accept':'application/json','User-Agent':'MarketLab/0.6'})
-    if os.getenv('MARKETLAB_KAGGLE_FAST')=='1' and url.endswith(('/markets/keyset','/events/keyset')) and (params or {}).get('limit',0)>100 and r.status_code in (400,422):
-        params={**params,'limit':100}
-        r=requester.get(url,params=params,timeout=(4,9),headers={'Accept':'application/json','User-Agent':'MarketLab/0.6'})
+    r=gamma_request(requester,url,params,fast)
     r.raise_for_status()
     if url.endswith('/markets/keyset') and (params or {}).get('order') and r.headers.get('X-Order-Fallback'):
         raise ValueError('Polymarket rejected end-date ordering' if params['order']=='endDate' else 'Polymarket rejected requested API ordering')
@@ -704,7 +736,7 @@ def poly_source_category(tags):
         if label and label.casefold() not in ignored and not label.isdigit() and label not in topics:topics.append(label)
     return ' / '.join(topics[:3]) if topics else 'Unknown'
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=4096)
 def poly_category_lookup(event_id,bucket):
     # Official lightweight tag endpoint, cached for ten minutes. Errors are not cached.
     standalone=event_id.startswith('m-')
@@ -723,23 +755,47 @@ def poly_category_lookup(event_id,bucket):
         if label!='Unknown':return label
     return 'Unknown'
 
+_category_executor=None
+_category_executor_lock=threading.Lock()
+
+def category_parallelism():
+    if os.getenv('MARKETLAB_KAGGLE_FAST')!='1':return 2
+    with _gamma_state_lock:throttled=time.monotonic()<_gamma_cooldown
+    delay=discovery_memory_delay()
+    return 4 if throttled or delay>=2000 else 16 if delay>=1000 else 32
+
 def enrich_poly_categories(items):
+    global _category_executor
     from concurrent.futures import ThreadPoolExecutor
     bucket=int(time.time()//600)
-    def enrich(item):
-        metrics=item.get('discovery_metrics')
-        existing=(metrics or {}).get('category') or item.get('category') or 'Unknown'
-        label=existing
-        if label=='Unknown':
-            try:label=poly_category_lookup(str(item.get('event_id') or ''),bucket)
-            except Exception:label='Unknown'
-        result={**item,'category':label}
-        if isinstance(metrics,dict):result['discovery_metrics']={**metrics,'category':label}
-        return result
-    if not items:return items
-    # Executor.map preserves original API ordering. Only displayed matches are enriched.
-    with ThreadPoolExecutor(max_workers=min(16 if os.getenv('MARKETLAB_KAGGLE_FAST')=='1' and discovery_memory_delay()<1000 else 2,len(items))) as pool:
-        return list(pool.map(enrich,items))
+    def existing(item):
+        return (item.get('discovery_metrics') or {}).get('category') or item.get('category') or 'Unknown'
+    def lookup(event_id):
+        try:return poly_category_lookup(event_id,bucket)
+        except Exception:return 'Unknown'
+    # Deduplicate independent metadata work; never cache live market/filter results.
+    unknown=list(dict.fromkeys(str(item.get('event_id') or '') for item in items if existing(item)=='Unknown'))
+    labels={}
+    if unknown:
+        with _category_executor_lock:
+            if _category_executor is None:
+                _category_executor=ThreadPoolExecutor(max_workers=32,thread_name_prefix='poly-category')
+            pool=_category_executor
+        i=0
+        while i<len(unknown):
+            n=category_parallelism()
+            group=unknown[i:i+n]
+            labels.update(zip(group,pool.map(lookup,group)))
+            i+=len(group)
+    result=[]
+    for item in items:
+        label=existing(item)
+        if label=='Unknown':label=labels[str(item.get('event_id') or '')]
+        row={**item,'category':label}
+        if isinstance(item.get('discovery_metrics'),dict):
+            row['discovery_metrics']={**item['discovery_metrics'],'category':label}
+        result.append(row)
+    return result
 
 def metric_matches(metrics,filters,now):
     for k,target in filters.items():
@@ -911,7 +967,16 @@ def merge_market_discovery(old,new,config):
     ids=sorted(set(old['matched_position_ids'])|set(new['matched_position_ids']))
     return {**representative,'matched_position_ids':ids,'match_count':len(ids),'contracts':merge_discovery_contracts(old.get('contracts',[]),new.get('contracts',[]))}
 def discovery_page_limit():
-    return 500 if os.getenv('MARKETLAB_KAGGLE_FAST')=='1' and discovery_memory_delay()<1000 else 100
+    # Gamma currently clamps keyset responses to 100 even when asked for 500.
+    return 100
+
+def market_server_filters(params,config):
+    # Only push documented market-level liquidity; lifetime volume is NOT 24h volume.
+    # A slightly looser boundary avoids decimal conversion/rounding exclusions.
+    liquidity=config['filters'].get('liquidity')
+    if liquidity is not None and liquidity>0:
+        params['liquidity_num_min']=str(liquidity*.999)
+    return params
 
 def poly_market_discovery_page(config,cursor,now):
     import json
@@ -921,6 +986,7 @@ def poly_market_discovery_page(config,cursor,now):
     cutoff=since+config['filters']['end']*86400 if 'end' in config['filters'] else None
     if cutoff is not None:params['end_date_max']=iso(cutoff)
     if 'category' in config['filters']:params['include_tag']='true'
+    market_server_filters(params,config)
     if after:params['after_cursor']=after
     data=get('https://gamma-api.polymarket.com/markets/keyset',params)
     markets=data['markets'];next_after=data.get('next_cursor') or None
@@ -991,6 +1057,7 @@ def poly_api_discovery_page(q,config,cursor,now):
     cutoff=since+config['filters']['end']*86400 if 'end' in config['filters'] else None
     if cutoff is not None:params['end_date_max']=iso(cutoff)
     if 'category' in config['filters']:params['include_tag']='true'
+    market_server_filters(params,config)
     if after:params['after_cursor']=after
     data=get('https://gamma-api.polymarket.com/markets/keyset',params)
     markets=data['markets'];next_after=data.get('next_cursor') or None
@@ -1028,13 +1095,37 @@ def poly_api_discovery_page(q,config,cursor,now):
     next_cursor=json.dumps({'after':next_after,'since':since,'last':last,'order':order,'asc':asc},separators=(',',':')) if next_after and not past_cutoff else None
     return list(result.values()),next_cursor,len(markets)
 
-def poly_named_discovery_page(q,cursor):
-    # Explicit name search is independent of general discovery filters and API market ordering.
+def poly_named_event_page(q,cursor):
+    # The search endpoint returns at most 50 events/page and rejects page >100.
+    # Search active events only (the matcher already rejects closed/inactive events).
+    # If the provider cannot cover all matches, traverse open events via keyset.
+    prefix='events:'
+    if cursor.startswith(prefix):
+        after=cursor[len(prefix):]
+        params={'closed':'false','limit':discovery_page_limit(),'order':'id','ascending':'true'}
+        if after:params['after_cursor']=after
+        data=get('https://gamma-api.polymarket.com/events/keyset',params)
+        events=data['events'];nxt=data.get('next_cursor')
+        if not isinstance(events,list) or (nxt and (not isinstance(nxt,str) or nxt==after)):
+            raise ValueError('Invalid event cursor response')
+        return events,prefix+nxt if nxt else None
     page=int(cursor or '1')
     if page<1:raise ValueError('Invalid page')
-    data=get('https://gamma-api.polymarket.com/public-search',{'q':q.strip(),'limit_per_type':50,'page':page,'search_profiles':'false','search_tags':'false'})
+    if page>100:return poly_named_event_page(q,prefix)
+    data=get('https://gamma-api.polymarket.com/public-search',{'q':q.strip(),'limit_per_type':50,'page':page,'events_status':'active','search_profiles':'false','search_tags':'false'})
     events=data.get('events') or []
     if not isinstance(events,list):raise ValueError('Invalid event search response')
+    pagination=data.get('pagination') or {}
+    total=discovery_number(pagination.get('totalResults'))
+    if pagination.get('hasMore'):
+        if page>=100 or (total is not None and total>5000) or not events:
+            return events,prefix
+        return events,str(page+1)
+    return events,None
+
+def poly_named_discovery_page(q,cursor):
+    # Explicit name search is independent of general discovery filters and API market ordering.
+    events,next_cursor=poly_named_event_page(q,cursor)
     result=[];seen=set()
     for event in events:
         summary=poly_event_summary(event)
@@ -1044,8 +1135,6 @@ def poly_named_discovery_page(q,cursor):
         if not ids:continue
         seen.add(summary['event_id'])
         result.append({**summary,'match_count':len(ids),'matched_position_ids':ids})
-    pagination=data.get('pagination') or {}
-    next_cursor=str(page+1) if pagination.get('hasMore') and events else None
     return result,next_cursor,len(events)
 
 def poly_discovery_page(q,config,cursor,now):
@@ -1053,12 +1142,7 @@ def poly_discovery_page(q,config,cursor,now):
         return poly_api_discovery_page(q,config,cursor,now)
     if discovery_market_mode(q,config):return poly_market_discovery_page(config,cursor,now)
     if q.strip():
-        page=int(cursor or '1')
-        if page<1:raise ValueError('Invalid page')
-        data=get('https://gamma-api.polymarket.com/public-search',{'q':q.strip(),'limit_per_type':50,'page':page,'search_profiles':'false','search_tags':'false'})
-        events=data.get('events') or []
-        pagination=data.get('pagination') or {}
-        next_cursor=str(page+1) if pagination.get('hasMore') and events else None
+        events,next_cursor=poly_named_event_page(q,cursor)
     else:
         params={'closed':'false','limit':discovery_page_limit(),'order':'id','ascending':'true'}
         if cursor:params['after_cursor']=cursor

@@ -110,17 +110,40 @@ def scan(q,filters,stopped,page_fn,sort_fn,config,progress=None):
     report("finalizing")
     return {"state":"done","items":list(found.values()) if config.get("api_order") else sort_fn(found.values(),config),"scanned":scanned}
 
+def request_handover(db):
+    # Signal only the current owner, never delete or overwrite its lease.
+    return db.eval("""
+    local owner=redis.call('GET',KEYS[1])
+    if not owner then return 0 end
+    redis.call('SET',KEYS[2],owner,'EX',180)
+    return 1
+    """,2,P+"lock",P+"handover")
+
+def owned_move(db,lock,source,dest,side,to_side):
+    # A worker whose lease has expired cannot claim or recover work.
+    return db.eval("""
+    if redis.call('GET',KEYS[1])~=ARGV[1] or redis.call('GET',KEYS[2])==ARGV[1] then return false end
+    return redis.call('LMOVE',KEYS[3],KEYS[4],ARGV[2],ARGV[3])
+    """,4,P+"lock",P+"handover",P+source,P+dest,lock.local.token,side,to_side)
+
+def owned_remove(db,lock,entry):
+    return db.eval("""
+    if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end
+    return redis.call('LREM',KEYS[2],1,ARGV[2])
+    """,2,P+"lock",P+"processing",lock.local.token,entry)
+
 def acquire_worker_lock(db, wait_timeout=180):
     # A replaced Kaggle session can leave its 120-second lease behind.
     lock=db.lock(P+"lock",timeout=120,sleep=3,thread_local=False)
     if not lock.acquire(blocking=False):
-        print("Waiting for previous worker lease to expire or be released",flush=True)
+        request_handover(db)
+        print("Requested previous worker shutdown; waiting for lease release",flush=True)
         if not lock.acquire(blocking=True,blocking_timeout=wait_timeout):
             raise RuntimeError("Previous worker still holds its lease; refusing concurrent search")
     return lock
 
 def serve(db,runtime=11*3600):
-    import os, threading
+    import os, threading, signal
     from app import _discover_poly_page,discovery_config,discovery_sort
     if db is None:raise RuntimeError("Redis configuration missing")
     db.ping()
@@ -128,14 +151,17 @@ def serve(db,runtime=11*3600):
     revision=os.getenv("MARKETLAB_WORKER_REVISION","unknown")
     lock=acquire_worker_lock(db)
     stop=threading.Event()
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM,lambda *_:stop.set())
+        signal.signal(signal.SIGINT,lambda *_:stop.set())
     def refresh():
         return db.eval("""
-        if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end
+        if redis.call('GET',KEYS[1])~=ARGV[1] or redis.call('GET',KEYS[4])==ARGV[1] then return 0 end
         redis.call('EXPIRE',KEYS[1],120)
         redis.call('SET',KEYS[2],'1','EX',90)
         redis.call('SET',KEYS[3],ARGV[2],'EX',90)
         return 1
-        """,3,P+"lock",P+"ready",P+"revision",lock.local.token,revision)
+        """,4,P+"lock",P+"ready",P+"revision",P+"handover",lock.local.token,revision)
     def renew():
         while not stop.wait(40):
             try:
@@ -151,16 +177,16 @@ def serve(db,runtime=11*3600):
         print("Worker ready; revision:",revision,flush=True)
         thread.start()
         # Recover jobs left by the previous worker.
-        while db.lmove(P+"processing",P+"queue","RIGHT","LEFT"):
+        while owned_move(db,lock,"processing","queue","RIGHT","LEFT"):
             if stop.is_set():return
         while not stop.is_set() and time.monotonic()<deadline:
-            entry=db.lmove(P+"queue",P+"processing","LEFT","RIGHT")
+            entry=owned_move(db,lock,"queue","processing","LEFT","RIGHT")
             if not entry:
                 stop.wait(15)
                 continue
             k=key(entry);raw=db.get(k+":input")
             if not raw or db.exists(k+":cancel") or db.exists(k+":result"):
-                db.lrem(P+"processing",1,entry)
+                owned_remove(db,lock,entry)
                 continue
             last_check=0.0
             cancelled=False
@@ -169,7 +195,12 @@ def serve(db,runtime=11*3600):
                 now=time.monotonic()
                 if stop.is_set() or now>=deadline or cancelled:return True
                 if now-last_check>=2:
-                    cancelled=bool(db.exists(k+":cancel"))
+                    lease,cancelled=db.eval("""
+                    if redis.call('GET',KEYS[1])~=ARGV[1] or redis.call('GET',KEYS[2])==ARGV[1] then return {0,0} end
+                    return {1,redis.call('EXISTS',KEYS[3])}
+                    """,3,P+"lock",P+"handover",k+":cancel",lock.local.token)
+                    if not lease:stop.set();return True
+                    cancelled=bool(cancelled)
                     last_check=now
                 return cancelled
             try:
@@ -190,10 +221,12 @@ def serve(db,runtime=11*3600):
                 result=scan(**data,progress=publish,stopped=stopped,page_fn=_discover_poly_page,sort_fn=discovery_sort,config=discovery_config(data["filters"],"polymarket"))
                 if result is None:
                     if cancelled:
-                        db.lrem(P+"processing",1,entry)
+                        owned_remove(db,lock,entry)
                     continue
                 encoded=encode_result(result)
-            except Exception:
+            except Exception as exc:
+                cause=getattr(exc,"__cause__",None) or getattr(exc,"__context__",None)
+                print("Search failed:",type(exc).__name__,"HTTP",getattr(exc,"status_code",None),"cause",type(cause).__name__,flush=True)
                 encoded=json.dumps({"state":"error","detail":"Kaggle search failed; no partial results published"})
             if not stopped():
                 db.eval("""
@@ -210,8 +243,9 @@ def serve(db,runtime=11*3600):
         db.eval("""
         if redis.call('GET',KEYS[1])==ARGV[1] then
             redis.call('DEL',KEYS[1],KEYS[2],KEYS[3])
+            if redis.call('GET',KEYS[4])==ARGV[1] then redis.call('DEL',KEYS[4]) end
         end
-        """,3,P+"lock",P+"ready",P+"revision",lock.local.token)
+        """,4,P+"lock",P+"ready",P+"revision",P+"handover",lock.local.token)
 
 if __name__=="__main__":
     import os

@@ -124,3 +124,61 @@ def test_added_indicator_functions():
     assert evaluate('cci(20)',d).notna().sum()==61
     for expr in ['wma(close, 0)','adx(2001)']:
         with pytest.raises(ValueError):evaluate(expr,d)
+
+def test_named_search_uses_active_and_switches_to_keyset(monkeypatch):
+    import app as m
+    calls=[]
+    def get(url,params):
+        calls.append((url,params))
+        if url.endswith('public-search'):
+            return {'events':[{'id':'1'}],'pagination':{'hasMore':True,'totalResults':7222}}
+        if 'after_cursor' not in params:return {'events':[{'id':'2'}],'next_cursor':'opaque'}
+        assert params['after_cursor']=='opaque'
+        return {'events':[{'id':'3'}]}
+    monkeypatch.setattr(m,'get',get)
+    events,cursor=m.poly_named_event_page('Bitcoin above','')
+    assert events==[{'id':'1'}] and cursor=='events:'
+    assert calls[0][1]['events_status']=='active'
+    events,cursor=m.poly_named_event_page('Bitcoin above',cursor)
+    assert events==[{'id':'2'}] and cursor=='events:opaque'
+    events,cursor=m.poly_named_event_page('Bitcoin above',cursor)
+    assert events==[{'id':'3'}] and cursor is None
+    assert calls[1][1]['closed']=='false'
+
+def test_filter_pushdown_does_not_confuse_lifetime_and_daily_volume():
+    import app as m
+    params=m.market_server_filters({}, {'filters':{'volume':10000,'liquidity':100,'spread':2}})
+    assert 0<float(params['liquidity_num_min'])<100
+    assert 'volume_num_min' not in params and 'spread' not in params
+    assert m.market_server_filters({}, {'filters':{'volume':10000}})=={}
+
+def test_metadata_deduplicates_and_preserves_order(monkeypatch):
+    import app as m
+    calls=[]
+    monkeypatch.setattr(m,'poly_category_lookup',lambda event_id,bucket:calls.append(event_id) or 'Crypto')
+    rows=m.enrich_poly_categories([{'event_id':'1'},{'event_id':'2','category':'Sports'},{'event_id':'1'}])
+    assert calls==['1']
+    assert [r['category'] for r in rows]==['Crypto','Sports','Crypto']
+
+def test_pagination_normal_no_fallback(monkeypatch):
+    import app as m
+    monkeypatch.setattr(m,'get',lambda url,params:{'events':[{'id':'1'}],'pagination':{'hasMore':True,'totalResults':60}})
+    assert m.poly_named_event_page('Bitcoin','')[1]=='2'
+
+def test_gamma_retry_and_adaptive_parallelism(monkeypatch):
+    from unittest.mock import Mock
+    import app as m
+    monkeypatch.setenv('MARKETLAB_KAGGLE_FAST','1')
+    monkeypatch.setattr(m,'_gamma_cooldown',0.0)
+    monkeypatch.setattr(m,'_gamma_next_request',0.0)
+    monkeypatch.setattr(m.time,'sleep',lambda delay:None)
+    monkeypatch.setattr(m,'discovery_memory_delay',lambda:100)
+    assert m.category_parallelism()==32
+    requester=Mock()
+    requester.get.side_effect=[Mock(status_code=429,headers={'Retry-After':'2'}),Mock(status_code=200)]
+    assert m.gamma_request(requester,'https://gamma-api.polymarket.com/events/keyset',{},True).status_code==200
+    assert requester.get.call_count==2
+    assert m.category_parallelism()==4
+    monkeypatch.setattr(m,'_gamma_cooldown',0.0)
+    monkeypatch.setattr(m,'discovery_memory_delay',lambda:1000)
+    assert m.category_parallelism()==16

@@ -112,3 +112,30 @@ class WorkerLease(unittest.TestCase):
         finally:
             if lock and lock.owned():lock.release()
             if old.owned():old.release()
+
+    @unittest.skipUnless(os.getenv("MARKETLAB_TEST_REDIS"),"Isolated Redis integration only")
+    def test_handover_fences_old_owner_and_recovers_job(self):
+        import redis
+        from kaggle_search import request_handover,owned_move,owned_remove,P
+        db=redis.Redis.from_url(os.environ["MARKETLAB_TEST_REDIS"],decode_responses=True)
+        db.delete(P+"queue",P+"processing",P+"handover")
+        old=db.lock(P+"lock",timeout=10,thread_local=False)
+        new=db.lock(P+"lock",timeout=10,thread_local=False)
+        self.assertTrue(old.acquire(blocking=False))
+        try:
+            db.rpush(P+"queue","job1","job2")
+            self.assertEqual(owned_move(db,old,"queue","processing","LEFT","RIGHT"),"job1")
+            self.assertEqual(request_handover(db),1)
+            self.assertIsNone(owned_move(db,old,"queue","processing","LEFT","RIGHT"))
+            self.assertFalse(new.acquire(blocking=False))
+            stale=old.local.token
+            old.release()
+            self.assertTrue(new.acquire(blocking=False))
+            old.local.token=stale
+            self.assertEqual(owned_remove(db,old,"job1"),0)
+            self.assertEqual(owned_move(db,new,"processing","queue","RIGHT","LEFT"),"job1")
+            self.assertEqual(owned_move(db,new,"queue","processing","LEFT","RIGHT"),"job1")
+        finally:
+            if old.owned():old.release()
+            if new.owned():new.release()
+            db.delete(P+"queue",P+"processing",P+"handover")
