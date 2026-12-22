@@ -6,10 +6,11 @@ from automation import notification_for_metrics
 from automation_preferences import preferences
 
 def collect(db,search_id,q,filters,cursor,result):
+    if db.get('marketlab:automation:manual-generation')!=search_id:return None
     key='marketlab:automation:manual:'+search_id
     session=db.get('marketlab:automation:started')
     if not cursor:
-        state={'session':session,'q':q,'filters':filters,'cursor':'','events':{}}
+        state={'search_id':search_id,'session':session,'q':q,'filters':filters,'cursor':'','events':{}}
     else:
         raw=db.get(key)
         if not raw:return None
@@ -37,7 +38,7 @@ def notify(db,state):
     prefs=preferences(db)
     config=discovery_config(state['filters'],'polymarket')
     def active():
-        return db.get('marketlab:automation:enabled')=='1'
+        return db.get('marketlab:automation:enabled')=='1' and db.get('marketlab:automation:manual-generation')==state.get('search_id')
     events=list(state['events'].values())
     if not config.get('api_order'):events=discovery_sort(events,config)
     slots=set()
