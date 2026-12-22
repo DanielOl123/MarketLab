@@ -249,7 +249,7 @@ def dated_market(mid,question,end,volume,spread):
 dated={**sample_event,'markets':[dated_market(21,'Overdue','2026-12-15T12:00:00Z',9000,0.01),dated_market(22,'Unknown',None,9500,0.01),dated_market(23,'Later','2026-12-20T12:00:00Z',11000,0.02),dated_market(24,'Nearest','2026-12-17T12:00:00Z',6500,0.03),dated_market(25,'Low volume','2026-12-16T22:00:00Z',4999,0.01),dated_market(26,'Wide spread','2026-12-16T23:00:00Z',9000,0.031)]}
 dated_results=poly_discovery_contracts(dated,discovery_config(end_cfg,'polymarket'),fixed_now)
 assert [c['question'] for c in dated_results]==['Nearest','Later']
-assert {k:v for k,v in dated_results[0]['discovery_metrics'].items() if k not in ('category','liquidity','change','start_date','start_source')}=={'volume24h':6500.0,'spread_cents':3.0,'end_date':'2026-12-17T12:00:00+00:00'}
+assert {k:v for k,v in dated_results[0]['discovery_metrics'].items() if k not in ('category','liquidity','change','start_date','start_source','notification_status','live_capable')}=={'volume24h':6500.0,'spread_cents':3.0,'end_date':'2026-12-17T12:00:00+00:00'}
 with patch('app._poly_page_cache', {}), patch('app.get',return_value={'events':[dated],'next_cursor':None}),patch('app.time.time',return_value=fixed_now):
     matched=discover_poly('example',end_cfg,'')['items'][0]
     assert matched['match_count']==4 and matched['matching_contract']=='Nearest'
@@ -258,6 +258,14 @@ with patch('app._poly_page_cache', {}), patch('app.get',return_value={'events':[
 with patch('app._poly_page_cache', {}), patch('app.get',return_value=dated),patch('app.time.time',return_value=fixed_now):
     assert [c['question'] for c in get_poly_event('123',end_cfg)['contracts']]==['Nearest','Later']
 assert 'discoveryMetricsLine(event.discovery_metrics,' in js and 'discoveryMetricsLine(m.discovery_metrics,' in js
+assert dated_results[0]['discovery_metrics']['notification_status']=='Upcoming'
+assert dated_results[0]['discovery_metrics']['live_capable'] is False
+from automation import notification_for_metrics
+assert notification_for_metrics({'notification_status':'Overdue'},fixed_now)['ready']
+assert notification_for_metrics({'notification_status':'Awaiting Resolution'},fixed_now)['ready']
+assert notification_for_metrics({'notification_status':'Upcoming','live_capable':True},fixed_now) is None
+assert notification_for_metrics({'notification_status':'Live','sport_label':'Football','sports_initial':{'period':'2H','elapsed':'85'}},fixed_now)['ready']
+assert notification_for_metrics({'notification_status':'Live','sport_label':'Football','sports_initial':{'period':'2H','elapsed':'70'}},fixed_now) is None
 print('FUTURE END SORT AND MATCHED CONTRACT METRICS CHECK: passed')
 
 # Every request reads exactly one upstream page. Opaque cursor continues on the next request.
