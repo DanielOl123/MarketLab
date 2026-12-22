@@ -31,7 +31,7 @@ jobs:
               print('Log:', p.name)
               for line in p.read_text(errors='replace').splitlines()[-100:]:
                   # Only publish allowlisted diagnostic markers, never raw logs.
-                  for marker in ('Redis connected','Heartbeat failed','Worker already active','Redis configuration missing','ModuleNotFoundError','ImportError','ConnectionError','TimeoutError','AuthenticationError','PermissionError','SecretNotFound','BackendError','CalledProcessError','HTTPException','Traceback','get_secret','UserSecretsClient','No matching distribution found','Could not resolve host','SyntaxError','AttributeError','ValueError','RuntimeError'):
+                  for marker in ('Redis connected','Heartbeat failed','Worker already active','Redis configuration missing','ModuleNotFoundError','ImportError','ConnectionError','TimeoutError','AuthenticationError','PermissionError','SecretNotFound','BackendError','CalledProcessError','HTTPException','Traceback','get_secret','UserSecretsClient','No matching distribution found','Could not resolve host','SyntaxError','AttributeError','ValueError','RuntimeError','FileNotFoundError','OSError','Permission denied','Dataset','dataset','Secrets formats detected','Redis configuration loaded','NameError','TypeError','KeyError','JSONDecodeError','IndentationError','AssertionError','PapermillExecutionError','CellExecutionError','No such file','mount','403','404'):
                       if marker in line:
                           print(marker)
           PY
