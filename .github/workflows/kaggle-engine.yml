@@ -3,16 +3,22 @@ on:
   push:
     branches: [main]
     paths: ['.kaggle/approved-sha']
+  workflow_run:
+    workflows: ['MarketLab CI']
+    types: [completed]
+    branches: [main]
   schedule:
     - cron: '7 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: marketlab-kaggle-engine
   cancel-in-progress: false
 jobs:
   cadence:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     outputs:
       due: ${{ steps.slot.outputs.due }}
@@ -47,8 +53,12 @@ jobs:
         with:
           fetch-depth: 0
       - name: Load approved revision
+        env:
+          EVENT: ${{ github.event_name }}
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           sha=$(cat .kaggle/approved-sha)
+          if [[ "$EVENT" == workflow_run ]]; then sha="$CI_SHA"; fi
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           echo "APPROVED_SHA=$sha" >> "$GITHUB_ENV"
       - name: Validate credentials and revision
@@ -57,6 +67,9 @@ jobs:
           [[ "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ ]]
           git fetch origin main
           git merge-base --is-ancestor "$APPROVED_SHA" origin/main
+          if [[ "$APPROVED_SHA" != "$(git rev-parse origin/main)" && "${{ github.event_name }}" == workflow_run ]]; then
+            git diff --quiet "$APPROVED_SHA" origin/main -- . ':!.kaggle/approved-sha' || exit 1
+          fi
       - run: pip install kaggle
       - name: Prepare private notebook
         run: python scripts/prepare_kaggle_engine.py
@@ -68,7 +81,14 @@ jobs:
             if grep -Eiq 'complete|error|cancelled' /tmp/status; then
               echo 'launch=true' >> "$GITHUB_OUTPUT"
             elif grep -Eiq 'running|queued|pending|initializing' /tmp/status; then
-              echo 'launch=false' >> "$GITHUB_OUTPUT"
+              mkdir -p /tmp/current-engine
+              kaggle kernels pull danya11434/marketlab-engine -p /tmp/current-engine
+              if grep -RFq "$APPROVED_SHA" /tmp/current-engine; then
+                echo 'launch=false' >> "$GITHUB_OUTPUT"
+              else
+                echo 'Existing notebook is outdated; publishing replacement version'
+                echo 'launch=true' >> "$GITHUB_OUTPUT"
+              fi
             else
               echo 'Unrecognized Kaggle status; refusing duplicate launch' >&2
               exit 1
