@@ -4,7 +4,7 @@ on:
     branches: [main]
     paths: ['.kaggle/approved-sha']
   schedule:
-    - cron: '7,22,37,52 * * * *'
+    - cron: '7 * * * *'
   workflow_dispatch:
     inputs:
       first_launch:
@@ -21,7 +21,24 @@ concurrency:
   group: marketlab-kaggle-engine
   cancel-in-progress: false
 jobs:
+  cadence:
+    runs-on: ubuntu-latest
+    outputs:
+      due: ${{ steps.slot.outputs.due }}
+    steps:
+      - id: slot
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          # UTC epoch-hour modulo 11, independent of midnight and DST.
+          if [[ "$EVENT" != schedule ]] || (( ($(date -u +%s) / 3600) % 11 == 0 )); then
+            echo 'due=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'due=false' >> "$GITHUB_OUTPUT"
+          fi
   preflight:
+    needs: cadence
+    if: needs.cadence.outputs.due == 'true'
     runs-on: ubuntu-latest
     env:
       KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
