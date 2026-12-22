@@ -32,6 +32,20 @@ def notification_window(start, end, now, fraction=0.1):
     due = end - (end - start) * fraction
     return {'due_at': due, 'end_at': end, 'ready': now >= due}
 
+def notification_for_metrics(metrics, now, fraction=0.1, event_metrics=None):
+    from search_progress import live_remaining
+    event_metrics=event_metrics or {}
+    status=metrics.get('notification_status') or metrics.get('priority_label') or 'Upcoming'
+    if status in ('Awaiting Resolution','Overdue'):
+        return {'due_at':now,'end_at':now+86400,'ready':True}
+    if status=='Live':
+        remaining=live_remaining(metrics)
+        if remaining is None or remaining>=fraction*100:return None
+        return {'due_at':now,'end_at':now+86400,'ready':True}
+    if metrics.get('live_capable') or event_metrics.get('live_capable'):
+        return None
+    return notification_window(discovery_time(metrics.get('start_date')),discovery_time(metrics.get('end_date')),now,fraction)
+
 def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
     db = db if db is not None else shared_store()
     from automation_preferences import preferences
@@ -63,8 +77,7 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
             events[eid]=merge_market_discovery(events.get(eid),item,config)
             for contract in item['contracts']:
                 metrics = contract['discovery_metrics']
-                window = notification_window(discovery_time(metrics.get('start_date')),
-                    discovery_time(metrics.get('end_date')), clock(), prefs['remaining_percent']/100)
+                window = notification_for_metrics(metrics, clock(), prefs['remaining_percent']/100, item.get('discovery_metrics'))
                 if window is None:
                     continue
                 for pos in contract['positions']:
