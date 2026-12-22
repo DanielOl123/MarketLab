@@ -70,3 +70,45 @@ class RedisProtocol(unittest.TestCase):
         self.assertEqual(self.db.lmove(P+"queue",P+"processing","LEFT","RIGHT"),self.job)
         self.assertEqual(self.db.lmove(P+"processing",P+"queue","RIGHT","LEFT"),self.job)
         self.assertEqual(self.db.lpop(P+"queue"),self.job)
+
+class WorkerLease(unittest.TestCase):
+    def test_available_lease_acquired_immediately(self):
+        from unittest.mock import Mock
+        from kaggle_search import acquire_worker_lock,P
+        db=Mock(); lock=db.lock.return_value
+        lock.acquire.return_value=True
+        self.assertIs(acquire_worker_lock(db),lock)
+        db.lock.assert_called_once_with(P+"lock",timeout=120,sleep=3,thread_local=False)
+        lock.acquire.assert_called_once_with(blocking=False)
+
+    def test_waits_for_previous_worker(self):
+        from unittest.mock import Mock,call
+        from kaggle_search import acquire_worker_lock
+        db=Mock(); lock=db.lock.return_value
+        lock.acquire.side_effect=[False,True]
+        self.assertIs(acquire_worker_lock(db),lock)
+        self.assertEqual(lock.acquire.call_args_list,[call(blocking=False),call(blocking=True,blocking_timeout=180)])
+
+    def test_live_worker_not_displaced(self):
+        from unittest.mock import Mock
+        from kaggle_search import acquire_worker_lock
+        db=Mock(); db.lock.return_value.acquire.return_value=False
+        with self.assertRaisesRegex(RuntimeError,"refusing concurrent search"):
+            acquire_worker_lock(db,wait_timeout=5)
+        db.delete.assert_not_called()
+
+    @unittest.skipUnless(os.getenv("MARKETLAB_TEST_REDIS"),"Isolated Redis integration only")
+    def test_waits_for_expiring_redis_lease(self):
+        import redis
+        from kaggle_search import acquire_worker_lock,P
+        db=redis.Redis.from_url(os.environ["MARKETLAB_TEST_REDIS"],decode_responses=True)
+        old=db.lock(P+"lock",timeout=1,thread_local=False)
+        self.assertTrue(old.acquire(blocking=False))
+        lock=None
+        try:
+            lock=acquire_worker_lock(db,wait_timeout=8)
+            self.assertTrue(lock.owned())
+            self.assertFalse(old.owned())
+        finally:
+            if lock and lock.owned():lock.release()
+            if old.owned():old.release()

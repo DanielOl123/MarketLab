@@ -46,6 +46,7 @@ print('Redis configuration loaded from private dataset', flush=True)
 subprocess.run(['git','clone','https://github.com/DanielOl123/MarketLab.git','/tmp/marketlab'],check=True)
 os.chdir('/tmp/marketlab')
 subprocess.run(['git','checkout','{sha}'],check=True)
+os.environ['MARKETLAB_WORKER_REVISION'] = '{sha}'
 subprocess.run([sys.executable,'-m','pip','install','-r','requirements.txt'],check=True)
 subprocess.run([sys.executable,'kaggle_search.py'],check=True)
 """

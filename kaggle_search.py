@@ -110,32 +110,46 @@ def scan(q,filters,stopped,page_fn,sort_fn,config,progress=None):
     report("finalizing")
     return {"state":"done","items":list(found.values()) if config.get("api_order") else sort_fn(found.values(),config),"scanned":scanned}
 
+def acquire_worker_lock(db, wait_timeout=180):
+    # A replaced Kaggle session can leave its 120-second lease behind.
+    lock=db.lock(P+"lock",timeout=120,sleep=3,thread_local=False)
+    if not lock.acquire(blocking=False):
+        print("Waiting for previous worker lease to expire or be released",flush=True)
+        if not lock.acquire(blocking=True,blocking_timeout=wait_timeout):
+            raise RuntimeError("Previous worker still holds its lease; refusing concurrent search")
+    return lock
+
 def serve(db,runtime=11*3600):
-    import threading
+    import os, threading
     from app import _discover_poly_page,discovery_config,discovery_sort
     if db is None:raise RuntimeError("Redis configuration missing")
     db.ping()
     print("Redis connected",flush=True)
-    lock=db.lock(P+"lock",timeout=120,thread_local=False)
-    if not lock.acquire(blocking=False):raise RuntimeError("Worker already active")
+    revision=os.getenv("MARKETLAB_WORKER_REVISION","unknown")
+    lock=acquire_worker_lock(db)
     stop=threading.Event()
+    def refresh():
+        return db.eval("""
+        if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end
+        redis.call('EXPIRE',KEYS[1],120)
+        redis.call('SET',KEYS[2],'1','EX',90)
+        redis.call('SET',KEYS[3],ARGV[2],'EX',90)
+        return 1
+        """,3,P+"lock",P+"ready",P+"revision",lock.local.token,revision)
     def renew():
-        while not stop.is_set():
+        while not stop.wait(40):
             try:
-                if not db.eval("""
-                if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end
-                redis.call('EXPIRE',KEYS[1],120)
-                redis.call('SET',KEYS[2],'1','EX',90)
-                return 1
-                """,2,P+"lock",P+"ready",lock.local.token):
+                if not refresh():
                     stop.set();return
             except Exception as exc:
                 print("Heartbeat failed:",type(exc).__name__,flush=True)
                 stop.set();return
-            stop.wait(40)
-    thread=threading.Thread(target=renew,daemon=True);thread.start()
+    thread=threading.Thread(target=renew,daemon=True)
     deadline=time.monotonic()+runtime
     try:
+        if not refresh():raise RuntimeError("Worker lost its lease before startup")
+        print("Worker ready; revision:",revision,flush=True)
+        thread.start()
         # Recover jobs left by the previous worker.
         while db.lmove(P+"processing",P+"queue","RIGHT","LEFT"):
             if stop.is_set():return
@@ -191,12 +205,13 @@ def serve(db,runtime=11*3600):
                 return 1
                 """,5,P+"lock",k+":cancel",k+":input",k+":result",P+"processing",lock.local.token,encoded,TTL,entry)
     finally:
-        stop.set();thread.join(timeout=5)
+        stop.set()
+        if thread.ident is not None:thread.join(timeout=5)
         db.eval("""
         if redis.call('GET',KEYS[1])==ARGV[1] then
-            redis.call('DEL',KEYS[1],KEYS[2])
+            redis.call('DEL',KEYS[1],KEYS[2],KEYS[3])
         end
-        """,2,P+"lock",P+"ready",lock.local.token)
+        """,3,P+"lock",P+"ready",P+"revision",lock.local.token)
 
 if __name__=="__main__":
     import os

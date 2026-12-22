@@ -1,8 +1,5 @@
 name: Kaggle Engine
 on:
-  push:
-    branches: [main]
-    paths: ['.kaggle/approved-sha']
   workflow_run:
     workflows: ['MarketLab CI']
     types: [completed]
@@ -52,13 +49,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Load approved revision
+      - name: Load latest successful main CI revision
         env:
-          EVENT: ${{ github.event_name }}
-          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          sha=$(cat .kaggle/approved-sha)
-          if [[ "$EVENT" == workflow_run ]]; then sha="$CI_SHA"; fi
+          sha=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/render-build.yml/runs" -f branch=main -f event=push -f status=success -f per_page=1 --jq '.workflow_runs[0].head_sha')
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           echo "APPROVED_SHA=$sha" >> "$GITHUB_ENV"
       - name: Validate credentials and revision
@@ -67,12 +62,11 @@ jobs:
           [[ "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ ]]
           git fetch origin main
           git merge-base --is-ancestor "$APPROVED_SHA" origin/main
-          if [[ "$APPROVED_SHA" != "$(git rev-parse origin/main)" && "${{ github.event_name }}" == workflow_run ]]; then
-            git diff --quiet "$APPROVED_SHA" origin/main -- . ':!.kaggle/approved-sha' || exit 1
-          fi
       - run: pip install kaggle
       - name: Prepare private notebook
-        run: python scripts/prepare_kaggle_engine.py
+        run: |
+          git show "$APPROVED_SHA:scripts/prepare_kaggle_engine.py" > /tmp/prepare_kaggle_engine.py
+          python /tmp/prepare_kaggle_engine.py
       - name: Check existing session
         id: session
         run: |
@@ -83,10 +77,10 @@ jobs:
             elif grep -Eiq 'running|queued|pending|initializing' /tmp/status; then
               mkdir -p /tmp/current-engine
               kaggle kernels pull danya11434/marketlab-engine -p /tmp/current-engine
-              if grep -RFq "$APPROVED_SHA" /tmp/current-engine; then
+              if [[ "$GITHUB_EVENT_NAME" != schedule ]] && grep -RFq "$APPROVED_SHA" /tmp/current-engine; then
                 echo 'launch=false' >> "$GITHUB_OUTPUT"
               else
-                echo 'Existing notebook is outdated; publishing replacement version'
+                echo 'Scheduled restart or outdated notebook; publishing replacement version'
                 echo 'launch=true' >> "$GITHUB_OUTPUT"
               fi
             else
