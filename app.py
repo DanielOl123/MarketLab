@@ -1086,6 +1086,9 @@ def discovery_memory_delay():
 @app.get('/api/polymarket/discover')
 def discover_poly(q:str='',filters:str='',cursor:str='',batch:int=1,include_categories:bool=False,search_id:str='',background_tasks:BackgroundTasks=None):
     global _poly_last_scan
+    if os.getenv('MARKETLAB_SEARCH_ENGINE') == 'kaggle':
+        from kaggle_search import request_page
+        return request_page(shared_store(), q, filters, cursor, batch, include_categories)
     search_id = ''  # Automation paused; manual discovery remains independent.
     if search_id and re.fullmatch(r'[a-zA-Z0-9-]{16,64}',search_id):
         db=shared_store()
