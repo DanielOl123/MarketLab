@@ -106,19 +106,30 @@ async def protect(request: Request, call_next):
 _gamma_connections=threading.local()
 _gamma_state_lock=threading.Lock()
 _gamma_cooldown=0.0
-_gamma_next_request=0.0
+_gamma_next_request={}
+def gamma_rate_bucket(url):
+    path=url.split('?',1)[0].split('://',1)[-1].partition('/')[2]
+    root=path.split('/',1)[0]
+    # Conservative headroom below published per-IP limits.
+    if root=='markets':return root,24
+    if root=='events':return root,40
+    if root in ('tags','comments'):return root,16
+    if root=='public-search':return root,28
+    return 'other',16
+
 
 def gamma_request(requester,url,params,fast):
     global _gamma_cooldown,_gamma_next_request
     headers={'Accept':'application/json','User-Agent':'MarketLab/0.6'}
     for attempt in range(3 if fast else 1):
         if fast:
-            # 20 starts/sec across all worker threads; 429 slows every thread.
+            # Endpoint budgets plus a shared cooldown on 429.
+            bucket,rate=gamma_rate_bucket(url)
             with _gamma_state_lock:
                 now=time.monotonic()
-                slot=max(now,_gamma_cooldown,_gamma_next_request)
+                slot=max(now,_gamma_cooldown,_gamma_next_request.get(bucket,0.0))
                 if slot-now>30:raise RuntimeError('Polymarket rate-limit cooldown')
-                _gamma_next_request=slot+.05
+                _gamma_next_request[bucket]=slot+1/rate
             time.sleep(max(0,slot-now))
         try:
             r=requester.get(url,params=params,timeout=(4,9),headers=headers)
@@ -762,7 +773,7 @@ def category_parallelism():
     if os.getenv('MARKETLAB_KAGGLE_FAST')!='1':return 2
     with _gamma_state_lock:throttled=time.monotonic()<_gamma_cooldown
     delay=discovery_memory_delay()
-    return 4 if throttled or delay>=2000 else 16 if delay>=1000 else 32
+    return 4 if throttled or delay>=2000 else 16 if delay>=1000 else 64
 
 def enrich_poly_categories(items):
     global _category_executor
@@ -779,7 +790,7 @@ def enrich_poly_categories(items):
     if unknown:
         with _category_executor_lock:
             if _category_executor is None:
-                _category_executor=ThreadPoolExecutor(max_workers=32,thread_name_prefix='poly-category')
+                _category_executor=ThreadPoolExecutor(max_workers=64,thread_name_prefix='poly-category')
             pool=_category_executor
         i=0
         while i<len(unknown):
