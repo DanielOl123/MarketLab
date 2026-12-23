@@ -212,3 +212,32 @@ def test_gamma_retry_and_adaptive_parallelism(monkeypatch):
     monkeypatch.setattr(m,'_gamma_cooldown',0.0)
     monkeypatch.setattr(m,'discovery_memory_delay',lambda:1000)
     assert m.category_parallelism()==16
+
+
+def test_kaggle_pipeline_overlaps_and_preserves_order():
+    from threading import Event
+    from kaggle_search import scan
+    entered=Event()
+    next_page=Event()
+    def fetch(q,filters,cursor,batch,categories):
+        assert not categories
+        if cursor:
+            assert entered.wait(2)
+            next_page.set()
+        return {'items':[{'event_id':cursor or 'first'}],
+                'next_cursor':None if cursor else 'second','scanned':100,'delay_ms':100}
+    def enrich(items):
+        if items[0]['event_id']=='first':
+            entered.set()
+            assert next_page.wait(2)
+        return [{**i,'category':'Sports'} for i in items]
+    result=scan('','',lambda:False,fetch,lambda rows,c:list(rows),{'api_order':True},enrich_fn=enrich)
+    assert result=={'state':'done','scanned':200,'items':[
+        {'event_id':'first','category':'Sports'},{'event_id':'second','category':'Sports'}]}
+
+def test_kaggle_pipeline_rejects_failed_page():
+    from kaggle_search import scan
+    def fetch(q,filters,cursor,batch,categories):
+        return {'items':[],'next_cursor':'next','delay_ms':100,'page_error':bool(cursor)}
+    with pytest.raises(RuntimeError,match='Search page failed'):
+        scan('','',lambda:False,fetch,lambda rows,c:list(rows),{},enrich_fn=lambda rows:rows)

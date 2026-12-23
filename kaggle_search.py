@@ -70,19 +70,15 @@ def decode_result(raw):
         return json.loads(data)
     return json.loads(raw)
 
-def scan(q,filters,stopped,page_fn,sort_fn,config,progress=None):
+def scan(q,filters,stopped,page_fn,sort_fn,config,progress=None,enrich_fn=None):
     found={};cursor="";seen=set();scanned=0
     began=time.monotonic();unit=None;pages=0
     def report(stage):
         elapsed=max(0,time.monotonic()-began)
         if progress:progress({"stage":stage,"scanned":scanned,"matches":len(found),"unit":unit,"pages":pages,"elapsed":round(elapsed,1),"rate":round(scanned/max(elapsed,.001),1)})
-    report("scanning")
-    while True:
-        if stopped():return None
-        started=time.monotonic()
-        page=page_fn(q,filters,cursor,1,True)
-        if stopped():return None
-        if page.get("page_error"):raise RuntimeError("Search page failed")
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError
+    def consume(page):
+        nonlocal scanned,unit,pages
         for item in page["items"]:
             ident=item.get("group_key") or item["event_id"]
             old=found.get(ident)
@@ -99,14 +95,44 @@ def scan(q,filters,stopped,page_fn,sort_fn,config,progress=None):
         scanned+=page.get("scanned",0)
         unit=page.get("scan_unit","events");pages+=1
         report("scanning")
-        cursor=page.get("next_cursor")
-        if not cursor:break
-        if cursor in seen:raise RuntimeError("Repeated cursor")
-        seen.add(cursor)
-        until=started+max(.1,page.get("delay_ms",650)/1000)
-        while time.monotonic()<until:
+    def enrich(page):
+        return {**page,"items":enrich_fn(page["items"])}
+    def await_page(future):
+        while not stopped():
+            try:return future.result(timeout=.1)
+            except TimeoutError:
+                if future.done():raise
+        return None
+    report("scanning")
+    pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix="kaggle-enrich") if enrich_fn else None
+    pending=None
+    try:
+        while True:
             if stopped():return None
-            time.sleep(min(.2,max(0,until-time.monotonic())))
+            started=time.monotonic()
+            page=page_fn(q,filters,cursor,1,not bool(enrich_fn))
+            if stopped():return None
+            if page.get("page_error"):raise RuntimeError("Search page failed")
+            if pending is not None:
+                previous=await_page(pending)
+                if previous is None:return None
+                consume(previous)
+            if pool:pending=pool.submit(enrich,page)
+            else:consume(page)
+            cursor=page.get("next_cursor")
+            if not cursor:break
+            if cursor in seen:raise RuntimeError("Repeated cursor")
+            seen.add(cursor)
+            until=started+max(.1,page.get("delay_ms",650)/1000)
+            while time.monotonic()<until:
+                if stopped():return None
+                time.sleep(min(.2,max(0,until-time.monotonic())))
+        if pending is not None:
+            previous=await_page(pending)
+            if previous is None:return None
+            consume(previous)
+    finally:
+        if pool:pool.shutdown(wait=True,cancel_futures=True)
     report("finalizing")
     return {"state":"done","items":list(found.values()) if config.get("api_order") else sort_fn(found.values(),config),"scanned":scanned}
 
@@ -144,7 +170,7 @@ def acquire_worker_lock(db, wait_timeout=180):
 
 def serve(db,runtime=11*3600):
     import os, threading, signal
-    from app import _discover_poly_page,discovery_config,discovery_sort
+    from app import _discover_poly_page,discovery_config,discovery_sort,enrich_poly_categories
     if db is None:raise RuntimeError("Redis configuration missing")
     db.ping()
     print("Redis connected",flush=True)
@@ -218,7 +244,7 @@ def serve(db,runtime=11*3600):
                         """,4,P+"lock",k+":cancel",k+":input",k+":progress",lock.local.token,json.dumps(p),TTL)
                         last_report=now
                     except Exception:pass # Telemetry must not interrupt search.
-                result=scan(**data,progress=publish,stopped=stopped,page_fn=_discover_poly_page,sort_fn=discovery_sort,config=discovery_config(data["filters"],"polymarket"))
+                result=scan(**data,enrich_fn=enrich_poly_categories,progress=publish,stopped=stopped,page_fn=_discover_poly_page,sort_fn=discovery_sort,config=discovery_config(data["filters"],"polymarket"))
                 if result is None:
                     if cancelled:
                         owned_remove(db,lock,entry)
