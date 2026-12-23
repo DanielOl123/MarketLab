@@ -536,7 +536,8 @@ assert 'root.hidden=!ordered.length||' in js
 print('DISCOVERY MARKET NAVIGATION RETENTION CHECK: passed')
 
 assert "const polySortLabels={time_remaining:" in js
-assert "const sort=s==='polymarket'?'time_remaining'" in js
+assert "const sort=s==='ibkr'?'name':'volume'" in js
+assert "disabledOption.disabled=true" in js and "delete d.filters.remaining_hours;delete d.filters.time_remaining" in js
 print('END PRIORITY DEFAULT AND LEGACY END UI REMOVAL CHECK: passed')
 
 assert 'payload=discoveryPayload();if(q)payload=JSON.stringify' in js
@@ -568,7 +569,7 @@ from app import poly_remaining_start
 assert poly_remaining_start({'startDate':'2026-12-01'}, {'endDate':'2026-12-20','createdAt':'2026-11-01'}) == ('2026-12-01','event start')
 assert poly_remaining_start({}, {'endDate':'2026-12-20','startDate':'2026-12-21','createdAt':'2026-11-01'}) == ('2026-11-01','market creation')
 assert poly_remaining_start({}, {'endDate':'2026-12-20'}) == (None,None)
-assert 'remainingTimeLabel(metrics)' in js and 'Search order</option>' not in html and '<option value="time_remaining">Time Remaining</option>' in html
+assert 'remainingTimeLabel(metrics)' in js and 'Search order</option>' not in html and '<option value="time_remaining" disabled>Time Remaining</option>' in html
 print('REMAINING TIME METADATA CHECK: passed')
 
 from app import _SHARED_FIELDS
