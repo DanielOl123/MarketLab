@@ -37,4 +37,5 @@ jobs:
       - run: node --check static/automation-ui.js
       - run: python -m unittest discover -s tests -p 'test_automation.py' -v
       - run: python -m unittest discover -s tests -p 'test_telegram_bot.py' -v
+      - run: python -m unittest discover -s tests -p test_kaggle_bootstrap.py -v
       - run: python -m pytest tests/test_engine.py -v

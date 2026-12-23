@@ -74,59 +74,79 @@ jobs:
           [[ "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ ]]
           git fetch origin main
           git merge-base --is-ancestor "$APPROVED_SHA" origin/main
-      - name: Check existing session
-        id: session
-        run: |
-          echo "Checking worker-relevant changes before deployment"
-          pip install kaggle
-          if [[ "$GITHUB_EVENT_NAME" != schedule ]] && kaggle kernels status danya11434/marketlab-engine > /tmp/early-status 2>&1 && grep -Eiq 'running|queued|pending|initializing' /tmp/early-status; then
-            mkdir -p /tmp/early-engine
-            kaggle kernels pull danya11434/marketlab-engine -p /tmp/early-engine
-            old=$(grep -rhoE '[0-9a-f]{40}' /tmp/early-engine | sort -u | while read -r candidate; do if git cat-file -e "$candidate^{commit}" 2>/dev/null && git merge-base --is-ancestor "$candidate" "$APPROVED_SHA"; then echo "$candidate"; fi; done | head -n1)
-            if [[ -n "$old" ]] && git diff --quiet "$old" "$APPROVED_SHA" -- '*.py' 'requirements*.txt' 'pyproject.toml' 'uv.lock' 'poetry.lock' ':!tests/**'; then
-              echo 'skip=true' >> "$GITHUB_OUTPUT"
-              echo 'Worker code unchanged; keeping current Kaggle session'
-            fi
-          fi
-
-      - name: Prepare private notebook
-        if: steps.session.outputs.skip != 'true'
-        run: |
-          git show "$APPROVED_SHA:scripts/prepare_kaggle_engine.py" > /tmp/prepare_kaggle_engine.py
-          python /tmp/prepare_kaggle_engine.py
-      - name: Determine replacement
+      - name: Check Kaggle status and Redis heartbeat
+        id: replacement
         env:
           SCHEDULED_RESTART: ${{ needs.cadence.outputs.restart }}
-        id: replacement
-        if: steps.session.outputs.skip != 'true'
         run: |
-          if kaggle kernels status danya11434/marketlab-engine > /tmp/status 2>&1; then
-            cat /tmp/status
-            if grep -Eiq 'complete|error|cancelled|cancel_acknowledged' /tmp/status; then
-              echo 'launch=true' >> "$GITHUB_OUTPUT"
-            elif grep -Eiq 'running|queued|pending|initializing' /tmp/status; then
-              mkdir -p /tmp/current-engine
-              kaggle kernels pull danya11434/marketlab-engine -p /tmp/current-engine
-              if [[ "$GITHUB_EVENT_NAME" == schedule && "$SCHEDULED_RESTART" != true ]]; then
-                echo 'launch=false' >> "$GITHUB_OUTPUT"
-                echo 'Hourly health check: active session retained'
-              elif [[ "$GITHUB_EVENT_NAME" != schedule ]] && grep -RFq "$APPROVED_SHA" /tmp/current-engine; then
-                echo 'launch=false' >> "$GITHUB_OUTPUT"
-              else
-                echo 'Scheduled restart or outdated notebook; publishing replacement version'
-                echo 'launch=true' >> "$GITHUB_OUTPUT"
-              fi
+          pip install kaggle redis
+          if kaggle kernels status danya11434/marketlab-engine > /tmp/marketlab-status 2>&1; then
+            cat /tmp/marketlab-status
+            if grep -Eiq '(^|[^[:alnum:]_])(queued|pending|initializing)([^[:alnum:]_]|$)' /tmp/marketlab-status; then
+              echo 'A replacement is already queued; no duplicate launch'
+              echo 'launch=false' >> "$GITHUB_OUTPUT"
+              exit 0
+            elif grep -Eiq '(^|[^[:alnum:]_])running([^[:alnum:]_]|$)' /tmp/marketlab-status; then
+              state=running
+            elif grep -Eiq '(^|[^[:alnum:]_])(complete|error|cancelled|cancel_acknowledged)([^[:alnum:]_]|$)' /tmp/marketlab-status; then
+              state=stopped
             else
-              echo 'Unrecognized Kaggle status; refusing duplicate launch' >&2
+              echo 'Unrecognized Kaggle status; refusing launch' >&2
               exit 1
             fi
+          elif grep -Eiq '404|not found' /tmp/marketlab-status; then
+            state=stopped
           else
-            cat /tmp/status
-            if ! grep -Eiq '404|not found' /tmp/status; then
-              exit 1
-            fi
-            echo 'launch=true' >> "$GITHUB_OUTPUT"
+            echo 'Unable to determine Kaggle status; refusing launch' >&2
+            exit 1
           fi
+
+          # Resolve the current running revision from the private Redis heartbeat,
+          # not from notebook text (which may describe a different session).
+          private=$(mktemp -d)
+          trap 'rm -rf "$private"' EXIT
+          mkdir "$private/secrets"
+          if ! kaggle datasets download -d danya11434/secrets -p "$private/secrets" --unzip >/dev/null 2>&1; then
+            echo 'Unable to retrieve private worker configuration; refusing launch' >&2
+            exit 1
+          fi
+          rev=$(python scripts/kaggle_bootstrap.py --heartbeat "$private")
+          echo "Redis worker state: $rev"
+
+          if [[ "$rev" == transition || "$rev" == unknown ]]; then
+            echo 'Worker handover or uncertain heartbeat; avoiding duplicate launch'
+            echo 'launch=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$state" == stopped ]]; then
+            if [[ "$rev" == offline ]]; then
+              launch=true
+            else
+              echo 'Redis still reports an active worker; refusing duplicate launch'
+              launch=false
+            fi
+          elif [[ "$SCHEDULED_RESTART" == true ]]; then
+            launch=true
+          elif [[ "$rev" == offline ]]; then
+            echo 'Kaggle is running without a ready heartbeat; allowing startup'
+            launch=false
+          elif ! git cat-file -e "$rev^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$rev" "$APPROVED_SHA"; then
+            echo 'Active revision cannot be compared safely; keeping worker'
+            launch=false
+          elif git diff --quiet "$rev" "$APPROVED_SHA" -- '*.py' 'requirements*.txt' 'pyproject.toml' 'uv.lock' 'poetry.lock' ':!tests/**' ':!scripts/kaggle_bootstrap.py' ':!scripts/prepare_kaggle_engine.py'; then
+            echo 'Worker code unchanged; keeping current Kaggle session'
+            launch=false
+          else
+            launch=true
+          fi
+          echo "launch=$launch" >> "$GITHUB_OUTPUT"
+      - name: Prepare reviewed universal notebook
+        if: steps.replacement.outputs.launch == 'true'
+        run: |
+          mkdir -p /tmp/marketlab-bootstrap
+          git show "$APPROVED_SHA:scripts/prepare_kaggle_engine.py" > /tmp/marketlab-bootstrap/prepare_kaggle_engine.py
+          git show "$APPROVED_SHA:scripts/kaggle_bootstrap.py" > /tmp/marketlab-bootstrap/kaggle_bootstrap.py
+          python /tmp/marketlab-bootstrap/prepare_kaggle_engine.py
       - name: Deploy reviewed worker
         if: steps.replacement.outputs.launch == 'true'
         run: kaggle kernels push -p /tmp/marketlab-engine
