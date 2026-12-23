@@ -28,12 +28,18 @@ jobs:
         run: |
           # Use workflow creation time rather than runner start time.
           # A delayed runner must not miss its scheduled UTC hour.
-          echo 'due=true' >> "$GITHUB_OUTPUT"
+          if [[ "$EVENT" != schedule ]]; then
+            echo 'due=true' >> "$GITHUB_OUTPUT"
+            echo 'restart=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
           slot=$(date -u -d "$created" +%s)
-          if [[ "$EVENT" == schedule ]] && (( (slot / 3600) % 11 == 0 )); then
+          if (( (slot / 3600) % 11 == 0 )); then
+            echo 'due=true' >> "$GITHUB_OUTPUT"
             echo 'restart=true' >> "$GITHUB_OUTPUT"
           else
+            echo 'due=false' >> "$GITHUB_OUTPUT"
             echo 'restart=false' >> "$GITHUB_OUTPUT"
           fi
   preflight:
