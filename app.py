@@ -1050,6 +1050,7 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
         if not config.get('effective_end') and config['sort']=='end' and config['direction']=='asc' and (common['end'] is None or common['end']<=now):continue
         snapshot={'liquidity':liquidity,'change':common['change'],'volume24h':volume if volume is not None and volume>=0 else None,'spread_cents':common['spread'],'end_date':poly_end_date(m),'category':discovery_category_label(event,m)}
         snapshot['effective_end_time']=poly_effective_end(event,m)
+        snapshot['game_start_time']=next((v for v in (m.get('gameStartTime'),event.get('gameStartTime')) if discovery_time(v) is not None),None)
         snapshot['start_date'],snapshot['start_source']=poly_remaining_start(event,m)
         if remaining is not None:
             snapshot.update(remaining_hours=remaining['hours'],time_remaining=remaining['percent'],time_mode=remaining['mode'],start_date=remaining['start'],start_source=remaining['start_source'],expected_end_date=remaining['expected_end'])
