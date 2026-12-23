@@ -24,10 +24,14 @@ jobs:
       - id: slot
         env:
           EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          # UTC epoch-hour modulo 11, independent of midnight and DST.
+          # Use workflow creation time rather than runner start time.
+          # A delayed runner must not miss its scheduled UTC hour.
           echo 'due=true' >> "$GITHUB_OUTPUT"
-          if [[ "$EVENT" == schedule ]] && (( ($(date -u +%s) / 3600) % 11 == 0 )); then
+          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          slot=$(date -u -d "$created" +%s)
+          if [[ "$EVENT" == schedule ]] && (( (slot / 3600) % 11 == 0 )); then
             echo 'restart=true' >> "$GITHUB_OUTPUT"
           else
             echo 'restart=false' >> "$GITHUB_OUTPUT"
