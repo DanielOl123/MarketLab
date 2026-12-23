@@ -145,12 +145,42 @@ def test_named_search_uses_active_and_switches_to_keyset(monkeypatch):
     assert events==[{'id':'3'}] and cursor is None
     assert calls[1][1]['closed']=='false'
 
-def test_filter_pushdown_does_not_confuse_lifetime_and_daily_volume():
+@pytest.mark.parametrize('api_order,sort,order,ascending', [
+    (False,'end','endDate','true'),
+    (True,'volume','volume24hr','false'),
+    (True,'liquidity','liquidity','false'),
+])
+def test_market_discovery_filters_only_locally(monkeypatch,api_order,sort,order,ascending):
+    import json
+    from datetime import datetime, timezone
     import app as m
-    params=m.market_server_filters({}, {'filters':{'volume':10000,'liquidity':100,'spread':2}})
-    assert 0<float(params['liquidity_num_min'])<100
-    assert 'volume_num_min' not in params and 'spread' not in params
-    assert m.market_server_filters({}, {'filters':{'volume':10000}})=={}
+    now=1700000000
+    config=m.discovery_config(json.dumps({'api_order':api_order,'sort':sort,'direction':'asc' if sort=='end' else 'desc',
+        'filters':{'end':2,'volume':10000,'liquidity':100,'spread':2,'category':'sports'}}),'polymarket')
+    calls=[]
+    def market(i,end,volume,liquidity):
+        return {'id':str(i),'endDate':datetime.fromtimestamp(end,timezone.utc).isoformat(),
+                'volume24hr':volume,'liquidityNum':liquidity,'spread':.01}
+    pages=[
+        [market(1,now-86400,50000,500)],
+        [market(2,now+3600,20000,50),market(3,now+3*86400,1000,10)]
+    ]
+    def get(url,params):
+        assert url.endswith('/markets/keyset')
+        calls.append(params.copy())
+        i=len(calls)-1
+        return {'markets':pages[i],'next_cursor':'next' if i==0 else None}
+    monkeypatch.setattr(m,'get',get)
+    def unexpected(*args,**kwargs):
+        pytest.fail('A market outside the local filters reached contract normalization')
+    monkeypatch.setattr(m,'poly_discovery_contracts',unexpected)
+    items,cursor,count=m.poly_discovery_page('',config,'',now)
+    assert items==[] and cursor and count==1
+    items,cursor,count=m.poly_discovery_page('',config,cursor,now)
+    assert items==[] and cursor is None and count==2
+    expected={'closed':'false','limit':100,'order':order,'ascending':ascending,'include_tag':'true'}
+    assert calls==[expected,{**expected,'after_cursor':'next'}]
+    assert m.poly_discovery_prefilter(market(4,now+3600,20000,200),config,now,now+3600)
 
 def test_metadata_deduplicates_and_preserves_order(monkeypatch):
     import app as m
