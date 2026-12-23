@@ -20,3 +20,44 @@ jobs:
       - run: node --check static/app.js
       - run: PYTHONPATH=. python tests/check_presets.py
       - run: PYTHONPATH=. pytest -q tests/test_time_remaining.py tests/test_engine.py tests/test_kaggle_search.py tests/test_automation.py tests/test_kaggle_bootstrap.py tests/test_telegram_bot.py
+
+  render:
+    needs: tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: marketlab-render-deploy
+      cancel-in-progress: false
+    steps:
+      - name: Deploy tested revision to Render
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          SERVICE_ID: srv-dcfajrom7kps73dot8r0
+        run: |
+          set -euo pipefail
+          if [[ -z "$RENDER_API_KEY" ]]; then
+            echo "::warning::Configure RENDER_API_KEY in repository Actions secrets to enable deployment."
+            exit 0
+          fi
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$latest" != "$GITHUB_SHA" ]]; then
+            echo "Newer revision exists; skipping stale deployment."
+            exit 0
+          fi
+          base="https://api.render.com/v1/services/$SERVICE_ID/deploys"
+          existing=$(curl --fail --silent --show-error -H "Authorization: Bearer $RENDER_API_KEY" "$base?limit=20")
+          id=$(jq -r --arg sha "$GITHUB_SHA" '[.[] | .deploy | select(.commit.id == $sha and (.status == "live" or .status == "created" or .status == "build_in_progress" or .status == "update_in_progress" or .status == "pre_deploy_in_progress" or .status == "queued"))][0].id // empty' <<< "$existing")
+          if [[ -z "$id" ]]; then
+            id=$(curl --fail --silent --show-error -X POST -H "Authorization: Bearer $RENDER_API_KEY" -H "Content-Type: application/json" -d "$(jq -nc --arg sha "$GITHUB_SHA" '{commitId:$sha,clearCache:"do_not_clear"}')" "$base" | jq -er .id)
+          fi
+          for i in {1..60}; do
+            result=$(curl --fail --silent --show-error -H "Authorization: Bearer $RENDER_API_KEY" "$base/$id")
+            state=$(jq -r .status <<< "$result")
+            case "$state" in
+              live) test "$(jq -r .commit.id <<< "$result")" = "$GITHUB_SHA"; exit 0 ;;
+              build_failed|update_failed|pre_deploy_failed|canceled|deactivated) echo "Render deploy: $state"; exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "Render deployment timed out"; exit 1
