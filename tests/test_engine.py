@@ -200,10 +200,10 @@ def test_gamma_retry_and_adaptive_parallelism(monkeypatch):
     import app as m
     monkeypatch.setenv('MARKETLAB_KAGGLE_FAST','1')
     monkeypatch.setattr(m,'_gamma_cooldown',0.0)
-    monkeypatch.setattr(m,'_gamma_next_request',0.0)
+    monkeypatch.setattr(m,'_gamma_next_request',{})
     monkeypatch.setattr(m.time,'sleep',lambda delay:None)
     monkeypatch.setattr(m,'discovery_memory_delay',lambda:100)
-    assert m.category_parallelism()==32
+    assert m.category_parallelism()==64
     requester=Mock()
     requester.get.side_effect=[Mock(status_code=429,headers={'Retry-After':'2'}),Mock(status_code=200)]
     assert m.gamma_request(requester,'https://gamma-api.polymarket.com/events/keyset',{},True).status_code==200
@@ -241,3 +241,12 @@ def test_kaggle_pipeline_rejects_failed_page():
         return {'items':[],'next_cursor':'next','delay_ms':100,'page_error':bool(cursor)}
     with pytest.raises(RuntimeError,match='Search page failed'):
         scan('','',lambda:False,fetch,lambda rows,c:list(rows),{},enrich_fn=lambda rows:rows)
+
+
+def test_gamma_endpoint_budgets():
+    from app import gamma_rate_bucket
+    base='https://gamma-api.polymarket.com/'
+    assert gamma_rate_bucket(base+'markets/keyset')==('markets',27)
+    assert gamma_rate_bucket(base+'events/keyset')==('events',45)
+    assert gamma_rate_bucket(base+'tags')==('tags',18)
+    assert gamma_rate_bucket(base+'public-search')==('public-search',31.5)

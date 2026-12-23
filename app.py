@@ -127,10 +127,12 @@ def gamma_request(requester,url,params,fast):
             bucket,rate=gamma_rate_bucket(url)
             with _gamma_state_lock:
                 now=time.monotonic()
-                slot=max(now,_gamma_cooldown,_gamma_next_request.get(bucket,0.0),_gamma_next_request.get('global',0.0))
+                listing=bucket in ('markets','events') and url.split('?',1)[0].endswith(('/markets','/events','/keyset'))
+                slot=max(now,_gamma_cooldown,_gamma_next_request.get(bucket,0.0),_gamma_next_request.get('global',0.0),_gamma_next_request.get('listing',0.0) if listing else 0.0)
                 if slot-now>30:raise RuntimeError('Polymarket rate-limit cooldown')
                 _gamma_next_request[bucket]=slot+1/rate
                 _gamma_next_request['global']=slot+1/360
+                if listing:_gamma_next_request['listing']=slot+1/81
             time.sleep(max(0,slot-now))
         try:
             r=requester.get(url,params=params,timeout=(4,9),headers=headers)
