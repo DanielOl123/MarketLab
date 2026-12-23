@@ -947,7 +947,7 @@ def market_discovery_cursor(cursor,now):
     if not cursor:return '',now,None
     state=json.loads(cursor)
     after=state['after'];since=discovery_number(state['since']);last=discovery_number(state['last'])
-    if not isinstance(after,str) or not after or since is None or since>now+60 or (last is not None and last<since):raise ValueError('Invalid market cursor')
+    if not isinstance(after,str) or not after or since is None or since>now+60:raise ValueError('Invalid market cursor')
     return after,since,last
 def merge_discovery_contracts(*groups):
     merged={}
@@ -970,24 +970,19 @@ def discovery_page_limit():
     # Gamma currently clamps keyset responses to 100 even when asked for 500.
     return 100
 
-def market_server_filters(params,config):
-    # Only push documented market-level liquidity; lifetime volume is NOT 24h volume.
-    # A slightly looser boundary avoids decimal conversion/rounding exclusions.
-    liquidity=config['filters'].get('liquidity')
-    if liquidity is not None and liquidity>0:
-        params['liquidity_num_min']=str(liquidity*.999)
+def market_discovery_params(order,ascending,after,config):
+    # Gamma supplies open markets, pagination and sorting only.
+    # All user-selected thresholds are applied by the shared local matcher.
+    params={'closed':'false','limit':discovery_page_limit(),'order':order,'ascending':str(ascending).lower()}
+    if 'category' in config['filters']:params['include_tag']='true'
+    if after:params['after_cursor']=after
     return params
 
 def poly_market_discovery_page(config,cursor,now):
     import json
     after,since,last=market_discovery_cursor(cursor,now)
-    iso=lambda ts:datetime.fromtimestamp(ts,timezone.utc).isoformat()
-    params={'closed':'false','limit':discovery_page_limit(),'order':'endDate','ascending':'true','end_date_min':iso(since)}
+    params=market_discovery_params('endDate',True,after,config)
     cutoff=since+config['filters']['end']*86400 if 'end' in config['filters'] else None
-    if cutoff is not None:params['end_date_max']=iso(cutoff)
-    if 'category' in config['filters']:params['include_tag']='true'
-    market_server_filters(params,config)
-    if after:params['after_cursor']=after
     data=get('https://gamma-api.polymarket.com/markets/keyset',params)
     markets=data['markets'];next_after=data.get('next_cursor') or None
     if not isinstance(markets,list):raise ValueError('Invalid market response')
@@ -1052,13 +1047,8 @@ def poly_api_discovery_page(q,config,cursor,now):
     if cursor:
         state=json.loads(cursor);since=discovery_number(state['since']);after=state['after'];last=state['last']
         if since is None or since>now+60 or not isinstance(after,str) or not after or state.get('order')!=order or state.get('asc')!=asc or not isinstance(last,(list,type(None))) or (last is not None and len(last)!=len(keys)):raise ValueError('Invalid API cursor')
-    iso=lambda ts:datetime.fromtimestamp(ts,timezone.utc).isoformat()
-    params={'closed':'false','limit':discovery_page_limit(),'order':order,'ascending':str(asc).lower(),'end_date_min':iso(since)}
+    params=market_discovery_params(order,asc,after,config)
     cutoff=since+config['filters']['end']*86400 if 'end' in config['filters'] else None
-    if cutoff is not None:params['end_date_max']=iso(cutoff)
-    if 'category' in config['filters']:params['include_tag']='true'
-    market_server_filters(params,config)
-    if after:params['after_cursor']=after
     data=get('https://gamma-api.polymarket.com/markets/keyset',params)
     markets=data['markets'];next_after=data.get('next_cursor') or None
     if not isinstance(markets,list):raise ValueError('Invalid market response')
