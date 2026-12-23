@@ -677,7 +677,9 @@ def discovery_config(raw,source):
             seen.add(key);rules.append({'key':key,'direction':direction})
         if api_order and any(r['direction']!=rules[0]['direction'] for r in rules):raise ValueError()
         if any(k in seen for k in ('end_priority','time_remaining')) and (len(rules)!=1 or rules[0]['direction']!='asc'):raise ValueError()
-        return {'filters':result,'sort':rules[0]['key'],'direction':rules[0]['direction'],'sorts':rules,'api_order':api_order}
+        effective=source=='polymarket' and data.get('effective_end') is True
+        if effective and 'end' in seen:api_order=False
+        return {'filters':result,'sort':rules[0]['key'],'direction':rules[0]['direction'],'sorts':rules,'api_order':api_order,'effective_end':effective}
     except (ValueError,TypeError,KeyError):raise HTTPException(400,'Invalid filter or sort settings')
 def discovery_categories(event,market):
     values=set()
@@ -839,6 +841,7 @@ def discovery_sort(items,config):
         known=[x for x in ordered if key(x) is not None]
         unknown=[x for x in ordered if key(x) is None]
         ordered=sorted(known,key=key,reverse=config['sorts'][i]['direction']=='desc')+unknown
+    if config.get('effective_end') and any(r['key']=='end' for r in config['sorts']):return ordered
     return sorted(ordered,key=lambda x: 0 if (x.get('discovery_metrics') or {}).get('notification_status')=='Live' else 1)
 def poly_discovery_volume(m):
     return discovery_number(m.get('volume24hr',m.get('volume_24hr')))
@@ -861,7 +864,7 @@ def poly_discovery_prefilter(m,config,now,end):
     if 'liquidity' in filters:
         liquidity=discovery_number(m.get('liquidityNum',m.get('liquidity')))
         if liquidity is None or liquidity<filters['liquidity']:return False
-    if 'end' in filters and (end is None or not now<=end<=now+filters['end']*86400):return False
+    if not config.get('effective_end') and 'end' in filters and (end is None or not now<=end<=now+filters['end']*86400):return False
     return True
 
 def poly_remaining_start(event,m):
@@ -897,11 +900,11 @@ def poly_live_duration(event,market):
         (('league of legends','lol'),50),(('overwatch','overwatch 2'),30),
         (('rocket league',),10),(('starcraft','starcraft ii'),25)]:
         if has(*names):return per_game*(games or 3)
-    if has('table tennis','ping pong'):return 60 if games==7 else 45
+    if has('table tennis','ping pong'):return 45
     if has('tennis','atp','wta','wimbledon','roland garros','us open tennis','australian open tennis'):
-        return 210 if games==5 else 120 if games==3 else 180
+        return 240 if games==5 else 150
     if has('american football','nfl','ncaaf','college football'):return 195
-    if has('hockey','nhl','ice hockey'):return 180 if has('playoffs','play-off','playoff') else 150
+    if has('hockey','nhl','ice hockey'):return 165
     if has('nba','wnba'):return 150
     if has('fiba','euroleague','eurocup'):return 120
     if has('ncaa','ncaab','cbb','college basketball'):return 130
@@ -911,7 +914,7 @@ def poly_live_duration(event,market):
         return 165 if has('extra time','penalty shootout') else 120
     if has('cricket','t10','t20','odi'):
         return 90 if has('t10') else 480 if has('odi') else 7200 if has('test match','test cricket') else 210 if has('t20') else None
-    if has('mma','ufc'):return 30 if games==5 or has('five rounds','5 rounds') else 20
+    if has('mma','ufc'):return 60
     for names,minutes in [
         (('baseball','mlb'),180),(('beach volleyball',),50),(('volleyball',),120),
         (('handball',),90),(('rugby league',),100),(('rugby','rugby union'),110),
@@ -921,6 +924,11 @@ def poly_live_duration(event,market):
         (('debate','livestream','live stream','live-stream','streaming'),120)]:
         if has(*names):return minutes
     return None
+
+def poly_effective_end(event,market):
+    start=discovery_time(market.get('gameStartTime') or event.get('gameStartTime'))
+    if start is not None:return start+(poly_live_duration(event,market) or 180)*60
+    return discovery_time(poly_end_date(market))
 
 def poly_live_capable(event,market):
     return any(obj.get('gameId') or obj.get('gameStartTime') or obj.get('sportsMarketType') for obj in (event,market)) or bool(event.get('startTime') and poly_live_duration(event,market) is not None)
@@ -1007,19 +1015,20 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
         m=raw_for(contract)
         if m.get('ended') is True or event.get('ended') is True:continue
         is_live=m.get('live') is True or event.get('live') is True
-        if not is_live and poly_live_capable(event,m):continue
+        if not config.get('effective_end') and not is_live and poly_live_capable(event,m):continue
         lifecycle_end=discovery_time(poly_end_date(m))
         game_start=discovery_time(m.get('gameStartTime') or event.get('gameStartTime'))
         if game_start is not None:
             duration=poly_live_duration(event,m)
             if duration is not None:lifecycle_end=game_start+duration*60
-        if not is_live and lifecycle_end is not None and lifecycle_end<=now:continue
+        if not config.get('effective_end') and not is_live and lifecycle_end is not None and lifecycle_end<=now:continue
         if str(m.get('umaResolutionStatus') or '').lower() in ('proposed','disputed','resolved','settled') or str(m.get('resolutionStatus') or '').lower()=='resolved':continue
         spread=poly_discovery_spread(m)
         change=discovery_number(m.get('oneDayPriceChange'))
         volume=poly_discovery_volume(m)
         liquidity=discovery_number(m.get('liquidityNum',m.get('liquidity')))
         common={'category':discovery_categories(event,m),'volume':volume,'liquidity':liquidity,'end':discovery_time(poly_end_date(m)),'spread':spread,'change':abs(change)*100 if change is not None else None,'newest':discovery_time(m.get('createdAt'))}
+        if config.get('effective_end'):common['end']=poly_effective_end(event,m)
         remaining=None
         if config['sort']=='time_remaining' or 'time_remaining' in config['filters'] or 'remaining_hours' in config['filters']:
             remaining=poly_time_remaining(event,m,now)
@@ -1032,8 +1041,9 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
             if priority is None:continue
             common['end_priority']=priority[0]
         # Earliest-end ranking must not prioritize contracts whose scheduled end has passed.
-        if config['sort']=='end' and config['direction']=='asc' and (common['end'] is None or common['end']<=now):continue
+        if not config.get('effective_end') and config['sort']=='end' and config['direction']=='asc' and (common['end'] is None or common['end']<=now):continue
         snapshot={'liquidity':liquidity,'change':common['change'],'volume24h':volume if volume is not None and volume>=0 else None,'spread_cents':common['spread'],'end_date':poly_end_date(m),'category':discovery_category_label(event,m)}
+        snapshot['effective_end_time']=poly_effective_end(event,m)
         snapshot['start_date'],snapshot['start_source']=poly_remaining_start(event,m)
         if remaining is not None:
             snapshot.update(remaining_hours=remaining['hours'],time_remaining=remaining['percent'],time_mode=remaining['mode'],start_date=remaining['start'],start_source=remaining['start_source'],expected_end_date=remaining['expected_end'])
@@ -1102,7 +1112,7 @@ def poly_market_discovery_page(config,cursor,now):
     import json
     after,since,last=market_discovery_cursor(cursor,now)
     params=market_discovery_params('endDate',True,after,config)
-    cutoff=since+config['filters']['end']*86400 if 'end' in config['filters'] else None
+    cutoff=since+config['filters']['end']*86400 if 'end' in config['filters'] and not config.get('effective_end') else None
     data=get('https://gamma-api.polymarket.com/markets/keyset',params)
     markets=data['markets'];next_after=data.get('next_cursor') or None
     if not isinstance(markets,list):raise ValueError('Invalid market response')
@@ -1118,7 +1128,7 @@ def poly_market_discovery_page(config,cursor,now):
         if cutoff is not None and end is not None and end>cutoff:
             past_cutoff=True
             continue
-        if not poly_tradeable(m) or end is None or end<=now:continue
+        if not poly_tradeable(m) or (not config.get('effective_end') and (end is None or end<=now)):continue
         if not poly_discovery_prefilter(m,config,since,end):continue
         parents=m.get('events') or []
         if not isinstance(parents,list):raise ValueError('Invalid market events')
@@ -1168,7 +1178,7 @@ def poly_api_discovery_page(q,config,cursor,now):
         state=json.loads(cursor);since=discovery_number(state['since']);after=state['after'];last=state['last']
         if since is None or since>now+60 or not isinstance(after,str) or not after or state.get('order')!=order or state.get('asc')!=asc or not isinstance(last,(list,type(None))) or (last is not None and len(last)!=len(keys)):raise ValueError('Invalid API cursor')
     params=market_discovery_params(order,asc,after,config)
-    cutoff=since+config['filters']['end']*86400 if 'end' in config['filters'] else None
+    cutoff=since+config['filters']['end']*86400 if 'end' in config['filters'] and not config.get('effective_end') else None
     data=get('https://gamma-api.polymarket.com/markets/keyset',params)
     markets=data['markets'];next_after=data.get('next_cursor') or None
     if not isinstance(markets,list):raise ValueError('Invalid market response')
@@ -1184,7 +1194,7 @@ def poly_api_discovery_page(q,config,cursor,now):
         if cutoff is not None and end is not None and end>cutoff:
             if keys[0]=='end' and asc:past_cutoff=True
             continue
-        if not poly_tradeable(m) or ((end is None or end<=now) and 'time_remaining' not in config['filters'] and 'remaining_hours' not in config['filters']) or not poly_discovery_prefilter(m,config,since,end):continue
+        if not poly_tradeable(m) or ((not config.get('effective_end') and (end is None or end<=now)) and 'time_remaining' not in config['filters'] and 'remaining_hours' not in config['filters']) or not poly_discovery_prefilter(m,config,since,end):continue
         parents=m.get('events') or []
         if not isinstance(parents,list):raise ValueError('Invalid market events')
         candidates=[(e,poly_event_summary(e)) for e in parents if isinstance(e,dict)]

@@ -463,7 +463,7 @@ with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[main_game,m
 assert 'function discoveryEventKey(event)' in js and 'found.set(key,mergeDiscoveryEvent' in js and "grouped:'true'" in js
 print('MORE MARKETS EXACT EVENT GROUPING, SIBLING LOOKUP AND OUTCOME DEDUPLICATION CHECK: passed')
 
-assert "const verifiedPolySorts=['volume','liquidity']" in js
+assert "const verifiedPolySorts=['volume','liquidity','end']" in js
 print('PERSIST THREE SORT OPTIONS CHECK: passed')
 
 # Source category is visible in discovery and contract metadata without changing filters.
@@ -535,7 +535,7 @@ assert "$('polyBack').onclick=()=>{closePolyPositions();$('results').hidden=!$('
 assert 'root.hidden=!ordered.length||' in js
 print('DISCOVERY MARKET NAVIGATION RETENTION CHECK: passed')
 
-assert "const polySortLabels={volume:'Volume 24h',liquidity:'Liquidity'}" in js
+assert "const polySortLabels={volume:'Volume 24h',liquidity:'Liquidity',end:'End Date'}" in js
 assert "const sort=s==='ibkr'?'name':'volume'" in js
 assert "new Option('Time Remaining','time_remaining')" not in js and "delete d.filters.remaining_hours;delete d.filters.time_remaining" in js
 print('END PRIORITY DEFAULT AND LEGACY END UI REMOVAL CHECK: passed')
@@ -599,3 +599,15 @@ assert sports_display_label({'tags':[{'label':'Basketball'},{'label':'NBA'}]}) =
 assert sports_display_label({'title':'Valorant: A vs B'}) == 'Valorant'
 assert 'metrics.sport_label||metrics.category' in js
 print('SPORT LABEL AND ELAPSED DISPLAY CHECK: passed')
+
+# Effective End Date is local, independent of Live/Active status and raw API end dates.
+from app import poly_effective_end,poly_tradeable
+start='2026-12-17T00:00:00Z'
+for sport,minutes in [('NBA',150),('NHL',165),('NFL',195),('soccer',120),('tennis BO5',240),('UFC',60),('unknown event',180)]:
+    assert poly_effective_end({}, {'gameStartTime':start,'category':sport,'endDate':'2030-01-01T00:00:00Z'})==discovery_time(start)+minutes*60
+assert poly_effective_end({}, {'endDate':start})==discovery_time(start)
+assert not poly_tradeable({'acceptingOrders':False,'closed':False})
+effective_cfg=discovery_config(json.dumps({'effective_end':True,'api_order':True,'sort':'end','direction':'asc'}),'polymarket')
+assert not effective_cfg['api_order']
+assert [r['id'] for r in discovery_sort([{'id':'live','sort_value':2,'discovery_metrics':{'notification_status':'Live'}},{'id':'active','sort_value':1}],effective_cfg)]==['active','live']
+print('EFFECTIVE END DATE CHECK: passed')
