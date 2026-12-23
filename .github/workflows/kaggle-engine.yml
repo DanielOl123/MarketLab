@@ -19,16 +19,18 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       due: ${{ steps.slot.outputs.due }}
+      restart: ${{ steps.slot.outputs.restart }}
     steps:
       - id: slot
         env:
           EVENT: ${{ github.event_name }}
         run: |
           # UTC epoch-hour modulo 11, independent of midnight and DST.
-          if [[ "$EVENT" != schedule ]] || (( ($(date -u +%s) / 3600) % 11 == 0 )); then
-            echo 'due=true' >> "$GITHUB_OUTPUT"
+          echo 'due=true' >> "$GITHUB_OUTPUT"
+          if [[ "$EVENT" == schedule ]] && (( ($(date -u +%s) / 3600) % 11 == 0 )); then
+            echo 'restart=true' >> "$GITHUB_OUTPUT"
           else
-            echo 'due=false' >> "$GITHUB_OUTPUT"
+            echo 'restart=false' >> "$GITHUB_OUTPUT"
           fi
   preflight:
     needs: cadence
@@ -40,7 +42,7 @@ jobs:
       - name: Check credential availability without disclosure
         run: test -n "$KAGGLE_API_TOKEN" || { echo 'Missing MarketLab KAGGLE_API_TOKEN'; exit 1; }
   deploy:
-    needs: preflight
+    needs: [cadence, preflight]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -83,6 +85,8 @@ jobs:
           git show "$APPROVED_SHA:scripts/prepare_kaggle_engine.py" > /tmp/prepare_kaggle_engine.py
           python /tmp/prepare_kaggle_engine.py
       - name: Determine replacement
+        env:
+          SCHEDULED_RESTART: ${{ needs.cadence.outputs.restart }}
         id: replacement
         if: steps.session.outputs.skip != 'true'
         run: |
@@ -93,7 +97,10 @@ jobs:
             elif grep -Eiq 'running|queued|pending|initializing' /tmp/status; then
               mkdir -p /tmp/current-engine
               kaggle kernels pull danya11434/marketlab-engine -p /tmp/current-engine
-              if [[ "$GITHUB_EVENT_NAME" != schedule ]] && grep -RFq "$APPROVED_SHA" /tmp/current-engine; then
+              if [[ "$GITHUB_EVENT_NAME" == schedule && "$SCHEDULED_RESTART" != true ]]; then
+                echo 'launch=false' >> "$GITHUB_OUTPUT"
+                echo 'Hourly health check: active session retained'
+              elif [[ "$GITHUB_EVENT_NAME" != schedule ]] && grep -RFq "$APPROVED_SHA" /tmp/current-engine; then
                 echo 'launch=false' >> "$GITHUB_OUTPUT"
               else
                 echo 'Scheduled restart or outdated notebook; publishing replacement version'
