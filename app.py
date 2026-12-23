@@ -678,7 +678,9 @@ def discovery_config(raw,source):
         if api_order and any(r['direction']!=rules[0]['direction'] for r in rules):raise ValueError()
         if any(k in seen for k in ('end_priority','time_remaining')) and (len(rules)!=1 or rules[0]['direction']!='asc'):raise ValueError()
         effective=source=='polymarket' and data.get('effective_end') is True
-        if effective and 'end' in seen:api_order=False
+        if effective:
+            result['end']=min(result.get('end',1),1)
+            if 'end' in seen:api_order=False
         return {'filters':result,'sort':rules[0]['key'],'direction':rules[0]['direction'],'sorts':rules,'api_order':api_order,'effective_end':effective}
     except (ValueError,TypeError,KeyError):raise HTTPException(400,'Invalid filter or sort settings')
 def discovery_categories(event,market):
@@ -925,6 +927,9 @@ def poly_live_duration(event,market):
         if has(*names):return minutes
     return None
 
+def poly_effective_window(end,now,days=1):
+    return end is not None and now<end<=now+min(days,1)*86400
+
 def poly_effective_end(event,market):
     start=discovery_time(market.get('gameStartTime') or event.get('gameStartTime'))
     if start is not None:return start+(poly_live_duration(event,market) or 180)*60
@@ -1028,7 +1033,9 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
         volume=poly_discovery_volume(m)
         liquidity=discovery_number(m.get('liquidityNum',m.get('liquidity')))
         common={'category':discovery_categories(event,m),'volume':volume,'liquidity':liquidity,'end':discovery_time(poly_end_date(m)),'spread':spread,'change':abs(change)*100 if change is not None else None,'newest':discovery_time(m.get('createdAt'))}
-        if config.get('effective_end'):common['end']=poly_effective_end(event,m)
+        if config.get('effective_end'):
+            common['end']=poly_effective_end(event,m)
+            if not poly_effective_window(common['end'],now,config['filters'].get('end',1)):continue
         remaining=None
         if config['sort']=='time_remaining' or 'time_remaining' in config['filters'] or 'remaining_hours' in config['filters']:
             remaining=poly_time_remaining(event,m,now)
