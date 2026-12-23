@@ -344,7 +344,7 @@ end12=json.dumps({'filters':{'end':.5},'sort':'end','direction':'asc'})
 with patch('app._poly_page_cache', {}), patch('app.get',return_value={'markets':[]}) as upstream,patch('app.time.time',return_value=fixed_now):
     discover_poly('',end12,'')
     assert not {'end_date_min','end_date_max','liquidity_num_min'} & upstream.call_args.args[1].keys()
-assert "end:['End','number','Within (hours)',2]" in js and "time_remaining:'Time Remaining'" in js and "end:'End'" not in js and 'Number(v)/24' in js
+assert "end:['End','number','Within (hours)',2]" not in js and "change:['Price change 24h'" not in js and 'Within (hours) — optional' in js and "time_remaining:'Time Remaining'" in js and "end:'End'" not in js and 'Number(v)/24' in js
 assert 'discover-parallel' not in js and 'discover-parallel' not in Path('app.py').read_text()
 assert 'batch:first' not in js and 'Math.max(0,Math.max(650,Number(data.delay_ms)||650)-' in js
 print('SINGLE STREAM, CUSTOM END HOURS AND FIXED CUTOFF CHECK: passed')

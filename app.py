@@ -609,7 +609,7 @@ def get_poly_event(event_id:str,filters:str='',grouped:bool=False):
 
 
 # Discovery snapshots are separate from live chart quotes.
-DISCOVERY_FIELDS={'polymarket':{'category','volume','liquidity','end','time_remaining','price','spread','change'},'kraken':{'category','volume','price','spread'},'ibkr':set()}
+DISCOVERY_FIELDS={'polymarket':{'category','volume','liquidity','end','time_remaining','remaining_hours','price','spread','change'},'kraken':{'category','volume','price','spread'},'ibkr':set()}
 DISCOVERY_SORT={'polymarket':{'end_priority','time_remaining','volume','liquidity','end','price','spread','change','newest','name'},'kraken':{'volume','price','spread','name'},'ibkr':{'name'}}
 POLY_API_SORT={'end':'endDate','volume':'volume24hr','total':'volume','liquidity':'liquidity','start':'startDate','newest':'createdAt','slug':'slug'}
 def discovery_number(value):
@@ -807,7 +807,7 @@ def metric_matches(metrics,filters,now):
             if not target[0]<=v<=target[1]:return False
         elif k=='end':
             if not now<=v<=now+target*86400:return False
-        elif k=='time_remaining':
+        elif k in ('time_remaining','remaining_hours'):
             if v>target:return False
         elif k=='spread':
             if v>target:return False
@@ -874,18 +874,38 @@ def poly_live_duration(event,market):
             elif isinstance(tag,str):values.append(tag.casefold())
     label=str(sports_display_label(event,market) or '').casefold()
     source=' '.join(values+[label])
-    if re.search(r'\b(?:bo[\s-]?3|best[\s-]?of[\s-]?3)\b',source) and any(x in source for x in ('esport','counter-strike','counterstrike','cs2','valorant','dota','league of legends','pubg','gaming')):
-        return 180
-    if any(x in source for x in ('tennis','atp','wta','wimbledon','roland garros','us open tennis','australian open tennis')):
-        return 180
-    if any(x in source for x in ('hockey','nhl','ice hockey')):
-        return 150
-    if any(x in source for x in ('basketball','nba','wnba','ncaab','euroleague','eurocup','fiba')):
-        return 150
-    if any(x in source for x in ('soccer','football','premier league','bundesliga','laliga','la liga','serie a','ligue 1','champions league','uefa','epl','ucl')):
-        return 120
-    if any(x in source for x in ('debate','livestream','live stream','live-stream','streaming')):
-        return 120
+    def has(*names):
+        return any(re.search(r'(?<![a-z0-9])'+re.escape(n)+r'(?![a-z0-9])',source) for n in names)
+    fmt=re.search(r'\b(?:bo|best[\s-]*of)[\s-]*([1357])\b',source)
+    games=int(fmt.group(1)) if fmt else None
+    for names,per_game in [
+        (('counter-strike','counterstrike','cs2','valorant','dota','dota 2','rainbow six siege'),60),
+        (('league of legends','lol'),50),(('overwatch','overwatch 2'),30),
+        (('rocket league',),10),(('starcraft','starcraft ii'),25)]:
+        if has(*names):return per_game*(games or 3)
+    if has('table tennis','ping pong'):return 60 if games==7 else 45
+    if has('tennis','atp','wta','wimbledon','roland garros','us open tennis','australian open tennis'):
+        return 210 if games==5 else 120 if games==3 else 180
+    if has('american football','nfl','ncaaf','college football'):return 195
+    if has('hockey','nhl','ice hockey'):return 180 if has('playoffs','play-off','playoff') else 150
+    if has('nba','wnba'):return 150
+    if has('fiba','euroleague','eurocup'):return 120
+    if has('ncaa','ncaab','college basketball'):return 130
+    if has('basketball'):return 150
+    if has('futsal'):return 90
+    if has('soccer','football','premier league','bundesliga','laliga','la liga','serie a','ligue 1','champions league','uefa','epl','ucl'):
+        return 165 if has('extra time','penalty shootout') else 120
+    if has('cricket','t10','t20','odi'):
+        return 90 if has('t10') else 480 if has('odi') else 7200 if has('test match','test cricket') else 210 if has('t20') else None
+    if has('mma','ufc'):return 30 if games==5 or has('five rounds','5 rounds') else 20
+    for names,minutes in [
+        (('baseball','mlb'),180),(('beach volleyball',),50),(('volleyball',),120),
+        (('handball',),90),(('rugby league',),100),(('rugby','rugby union'),110),
+        (('badminton',),60),(('boxing',),60),(('formula 1','formula-1','f1'),120),
+        (('nascar',),210),(('motogp',),45),(('golf',),270),
+        (('snooker',),240),(('darts',),90),(('water polo',),75),(('lacrosse',),120),
+        (('debate','livestream','live stream','live-stream','streaming'),120)]:
+        if has(*names):return minutes
     return None
 
 def poly_time_remaining(event,market,now):
@@ -895,17 +915,18 @@ def poly_time_remaining(event,market,now):
         raw_start=market.get('gameStartTime') or event.get('gameStartTime')
         start=discovery_time(raw_start)
         minutes=poly_live_duration(event,market)
-        if start is None or minutes is None:return None
+        if start is None or minutes is None or now<start:return None
         end=start+minutes*60
+        if now>=end or market.get('ended') is True or event.get('ended') is True:return None
         return {'percent':round(max(0,min(100,100*(end-now)/(end-start))),8),
-                'mode':'Live','start':raw_start,'expected_end':datetime.fromtimestamp(end,timezone.utc).isoformat(),
+                'hours':(end-now)/3600,'mode':'Live','start':raw_start,'expected_end':datetime.fromtimestamp(end,timezone.utc).isoformat(),
                 'start_source':'game start'}
     raw_start=market.get('createdAt')
     start=discovery_time(raw_start)
     end=discovery_time(poly_end_date(market))
     if start is None or end is None or not start<end or now>=end:return None
     return {'percent':round(max(0,min(100,100*(end-now)/(end-start))),8),
-            'mode':'Active','start':raw_start,'expected_end':poly_end_date(market),
+            'hours':(end-now)/3600,'mode':'Active','start':raw_start,'expected_end':poly_end_date(market),
             'start_source':'market creation'}
 
 def poly_end_priority(event,m,now,days):
@@ -934,9 +955,9 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
             checks={'volume':poly_discovery_volume(m),'spread':poly_discovery_spread(m),'liquidity':discovery_number(m.get('liquidityNum',m.get('liquidity')))}
             if any(k in filters and (v is None or (v>filters[k] if k=='spread' else v<filters[k])) for k,v in checks.items()):continue
             if config['sort']=='end_priority' and poly_end_priority(event,m,now,filters.get('end',1)) is None:continue
-            if config['sort']=='time_remaining' or 'time_remaining' in filters:
+            if config['sort']=='time_remaining' or 'time_remaining' in filters or 'remaining_hours' in filters:
                 remaining=poly_time_remaining(event,m,now)
-                if remaining is None or remaining['percent']>filters.get('time_remaining',100):continue
+                if remaining is None or remaining['percent']>filters.get('time_remaining',100) or remaining['hours']>filters.get('remaining_hours',float('inf')):continue
             candidates.append(m)
         if not candidates:return []
         event={**event,'markets':candidates}
@@ -964,10 +985,11 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
         liquidity=discovery_number(m.get('liquidityNum',m.get('liquidity')))
         common={'category':discovery_categories(event,m),'volume':volume,'liquidity':liquidity,'end':discovery_time(poly_end_date(m)),'spread':spread,'change':abs(change)*100 if change is not None else None,'newest':discovery_time(m.get('createdAt'))}
         remaining=None
-        if config['sort']=='time_remaining' or 'time_remaining' in config['filters']:
+        if config['sort']=='time_remaining' or 'time_remaining' in config['filters'] or 'remaining_hours' in config['filters']:
             remaining=poly_time_remaining(event,m,now)
             if remaining is None:continue
             common['time_remaining']=remaining['percent']
+            common['remaining_hours']=remaining['hours']
         priority=None
         if config['sort']=='end_priority':
             priority=poly_end_priority(event,m,now,config['filters'].get('end',1))
@@ -978,7 +1000,7 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
         snapshot={'liquidity':liquidity,'change':common['change'],'volume24h':volume if volume is not None and volume>=0 else None,'spread_cents':common['spread'],'end_date':poly_end_date(m),'category':discovery_category_label(event,m)}
         snapshot['start_date'],snapshot['start_source']=poly_remaining_start(event,m)
         if remaining is not None:
-            snapshot.update(time_remaining=remaining['percent'],time_mode=remaining['mode'],start_date=remaining['start'],start_source=remaining['start_source'],expected_end_date=remaining['expected_end'])
+            snapshot.update(remaining_hours=remaining['hours'],time_remaining=remaining['percent'],time_mode=remaining['mode'],start_date=remaining['start'],start_source=remaining['start_source'],expected_end_date=remaining['expected_end'])
         sport=sports_display_label(event,m)
         if sport and snapshot['category'] in ('Sports','Unknown','Esports'):snapshot['sport_label']=sport
         ended=m.get('ended') is True or event.get('ended') is True
@@ -1126,7 +1148,7 @@ def poly_api_discovery_page(q,config,cursor,now):
         if cutoff is not None and end is not None and end>cutoff:
             if keys[0]=='end' and asc:past_cutoff=True
             continue
-        if not poly_tradeable(m) or ((end is None or end<=now) and 'time_remaining' not in config['filters']) or not poly_discovery_prefilter(m,config,since,end):continue
+        if not poly_tradeable(m) or ((end is None or end<=now) and 'time_remaining' not in config['filters'] and 'remaining_hours' not in config['filters']) or not poly_discovery_prefilter(m,config,since,end):continue
         parents=m.get('events') or []
         if not isinstance(parents,list):raise ValueError('Invalid market events')
         candidates=[(e,poly_event_summary(e)) for e in parents if isinstance(e,dict)]

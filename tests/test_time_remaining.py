@@ -25,7 +25,7 @@ def test_live_remaining():
     assert poly_time_remaining({'tags':[{'slug':'tennis'}]},m,NOW)['percent']==round(100*120/180,8)
     assert poly_time_remaining({'tags':[{'slug':'esports'}],'title':'BO3 Valorant'},m,NOW)['percent']==round(100*120/180,8)
     assert poly_time_remaining({'title':'Presidential debate'},m,NOW)['percent']==50
-    assert poly_time_remaining({'tags':[{'slug':'soccer'}]},market(live=True,gameStartTime='2026-12-23T08:00:00Z',endDate='2026-12-22T00:00:00Z'),NOW)['percent']==0
+    assert poly_time_remaining({'tags':[{'slug':'soccer'}]},market(live=True,gameStartTime='2026-12-23T08:00:00Z',endDate='2026-12-22T00:00:00Z'),NOW) is None
     assert poly_time_remaining({},m,NOW) is None
     assert poly_time_remaining({'tags':[{'slug':'soccer'}]},market(live=True),NOW) is None
 def test_filter_and_sort():
@@ -39,3 +39,15 @@ def test_filter_and_sort():
     try:cfg(101)
     except Exception as exc:assert exc.status_code==400
     else:raise AssertionError('Threshold above 100 allowed')
+
+
+def test_remaining_hours():
+    p=poly_time_remaining({},market(),NOW)
+    assert p['hours']==1
+    e={'id':'123','title':'Example','markets':[market()]}
+    c=cfg(10)
+    c['filters']['remaining_hours']=0.5
+    assert not poly_discovery_contracts(e,c,NOW)
+    c['filters']['remaining_hours']=1
+    assert len(poly_discovery_contracts(e,c,NOW))==1
+    assert discovery_config(json.dumps({'filters':{'remaining_hours':2}}),'polymarket')['filters']['remaining_hours']==2
