@@ -564,13 +564,13 @@ assert 'function sortFoundResults(items)' in js and 'resultGroupPriority' not in
 assert {'liquidity','change'} <= set(dated_results[0]['discovery_metrics'])
 
 assert "rawRead('resultSortPreferences',{})" in js and "rawStore('resultSortPreferences'," in js
-assert "key==='time_remaining'?'asc'" in js and 'savedResultSort.direction' in js and 'savedResultSort.key' in js
+assert 'savedResultSort.direction' in js and 'savedResultSort.key' in js
 
 from app import poly_remaining_start
 assert poly_remaining_start({'startDate':'2026-12-01'}, {'endDate':'2026-12-20','createdAt':'2026-11-01'}) == ('2026-12-01','event start')
 assert poly_remaining_start({}, {'endDate':'2026-12-20','startDate':'2026-12-21','createdAt':'2026-11-01'}) == ('2026-11-01','market creation')
 assert poly_remaining_start({}, {'endDate':'2026-12-20'}) == (None,None)
-assert 'remainingTimeLabel(metrics)' in js and 'Search order</option>' not in html and 'value="time_remaining"' not in html
+assert 'function remainingTimeLabel(' in js and 'Search order</option>' not in html and 'value="time_remaining"' not in html
 print('REMAINING TIME METADATA CHECK: passed')
 
 from app import _SHARED_FIELDS
@@ -630,7 +630,8 @@ assert "end:['End Date','number','Within (hours)',1]" in js
 print('OPTIONAL EFFECTIVE END WINDOW CHECK: passed')
 
 assert '<option value="end">End Date</option>' in html
-assert "key==='end'?cmp(resultMetric(a,key,dir),resultMetric(b,key,dir),dir)" in js
+assert "Number(resultScore(b))-Number(resultScore(a))||cmp(resultStart(a),resultStart(b),'asc')||cmp(resultMetric(a,'end','asc'),resultMetric(b,'end','asc'),'asc')" in js
+assert 'format:statusLine' in js and 'score||null' in js
 print('RESULT END DATE SORT CHECK: passed')
 
 assert dated_results[0]['discovery_metrics']['game_start_time'] is None
