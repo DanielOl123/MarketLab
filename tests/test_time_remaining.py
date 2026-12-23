@@ -25,9 +25,9 @@ def test_live_remaining():
     assert poly_time_remaining({'tags':[{'slug':'tennis'}]},m,NOW)['percent']==round(100*120/180,8)
     assert poly_time_remaining({'tags':[{'slug':'esports'}],'title':'BO3 Valorant'},m,NOW)['percent']==round(100*120/180,8)
     assert poly_time_remaining({'title':'Presidential debate'},m,NOW)['percent']==50
-    assert poly_time_remaining({'tags':[{'slug':'soccer'}]},market(live=True,gameStartTime='2026-12-23T08:00:00Z',endDate='2026-12-22T00:00:00Z'),NOW) is None
-    assert poly_time_remaining({},m,NOW) is None
-    assert poly_time_remaining({'tags':[{'slug':'soccer'}]},market(live=True),NOW) is None
+    assert poly_time_remaining({'tags':[{'slug':'soccer'}]},market(live=True,gameStartTime='2026-12-23T08:00:00Z',endDate='2026-12-22T00:00:00Z'),NOW)['mode']=='Live'
+    assert poly_time_remaining({},m,NOW)['mode']=='Live'
+    assert poly_time_remaining({'tags':[{'slug':'soccer'}]},market(live=True),NOW)['mode']=='Live'
 def test_filter_and_sort():
     e={'id':'123','title':'Example','tags':[{'slug':'soccer'}],'markets':[market(),market(id='200',endDate='2026-12-24T13:00:00Z',clobTokenIds=['201','202'])]}
     found=poly_discovery_contracts(e,cfg(10),NOW)
@@ -57,10 +57,10 @@ def test_scheduled_match_uses_same_expected_end_as_live():
     e={'slug':'cbb-ohio-robms-2026-12-23'}
     m=market(gameStartTime='2026-12-23T13:00:00Z',endDate='2026-12-23T12:00:00Z')
     active=poly_time_remaining(e,m,NOW)
-    assert active['mode']=='Active' and abs(active['hours']-190/60)<1e-8
+    assert active is None
     live=poly_time_remaining(e,{**m,'live':True},NOW+3600)
     assert live['mode']=='Live' and live['percent']==100
-    assert active['expected_end']==live['expected_end']
+    assert live['expected_end']=='2026-12-23T15:10:00+00:00'
     assert poly_time_remaining(e,{**m,'ended':True},NOW) is None
     assert poly_time_remaining({},m,NOW) is None
     assert poly_time_remaining({'tags':[{'slug':'nba'}]},market(),NOW)['hours']==1

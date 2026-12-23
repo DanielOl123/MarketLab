@@ -922,19 +922,25 @@ def poly_live_duration(event,market):
         if has(*names):return minutes
     return None
 
+def poly_live_capable(event,market):
+    return any(obj.get('gameId') or obj.get('gameStartTime') or obj.get('sportsMarketType') for obj in (event,market)) or bool(event.get('startTime') and poly_live_duration(event,market) is not None)
+
 def poly_time_remaining(event,market,now):
     if not poly_tradeable(market) or market.get('ended') is True or event.get('ended') is True:return None
     live=market.get('live') is True or event.get('live') is True
     if live:
-        raw_start=market.get('gameStartTime') or event.get('gameStartTime')
+        raw_start=market.get('gameStartTime') or event.get('gameStartTime') or event.get('startTime')
         start=discovery_time(raw_start)
         minutes=poly_live_duration(event,market)
-        if start is None or minutes is None or now<start:return None
+        if start is None or minutes is None or now<start:
+            end=discovery_time(poly_end_date(market))
+            hours=max(0,(end-now)/3600) if end is not None else 0
+            return {'percent':100,'hours':hours,'mode':'Live','start':raw_start,'expected_end':None,'start_source':'unknown live duration'}
         end=start+minutes*60
-        if now>=end or market.get('ended') is True or event.get('ended') is True:return None
         return {'percent':round(max(0,min(100,100*(end-now)/(end-start))),8),
-                'hours':(end-now)/3600,'mode':'Live','start':raw_start,'expected_end':datetime.fromtimestamp(end,timezone.utc).isoformat(),
+                'hours':max(0,(end-now)/3600),'mode':'Live','start':raw_start,'expected_end':datetime.fromtimestamp(end,timezone.utc).isoformat(),
                 'start_source':'game start'}
+    if poly_live_capable(event,market):return None
     raw_start=market.get('createdAt')
     start=discovery_time(raw_start)
     expected_end=poly_end_date(market)
@@ -1001,6 +1007,7 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
         m=raw_for(contract)
         if m.get('ended') is True or event.get('ended') is True:continue
         is_live=m.get('live') is True or event.get('live') is True
+        if not is_live and poly_live_capable(event,m):continue
         lifecycle_end=discovery_time(poly_end_date(m))
         game_start=discovery_time(m.get('gameStartTime') or event.get('gameStartTime'))
         if game_start is not None:
