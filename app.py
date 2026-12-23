@@ -825,7 +825,7 @@ def discovery_sort(items,config):
         known=[x for x in ordered if key(x) is not None]
         unknown=[x for x in ordered if key(x) is None]
         ordered=sorted(known,key=key,reverse=config['sorts'][i]['direction']=='desc')+unknown
-    return ordered
+    return sorted(ordered,key=lambda x: 0 if (x.get('discovery_metrics') or {}).get('notification_status')=='Live' else 1)
 def poly_discovery_volume(m):
     return discovery_number(m.get('volume24hr',m.get('volume_24hr')))
 def poly_discovery_spread(m):
@@ -944,10 +944,10 @@ def poly_end_priority(event,m,now,days):
     if uma in ('proposed','disputed','resolved','settled') or resolution=='resolved':return None
     ended=m.get('ended') is True or event.get('ended') is True
     live=m.get('live') is True or event.get('live') is True
-    if ended:rank,label=0,'Awaiting Resolution'
-    elif live:rank,label=1,'Live'
-    elif end<=now:rank,label=2,'Overdue'
-    else:rank,label=3,'Active'
+    if ended:return None
+    if live:rank,label=0,'Live'
+    elif end<=now:return None
+    else:rank,label=1,'Active'
     return rank*10**12+end,label
 
 def poly_discovery_contracts(event,config,now=None,event_ranking=False):
@@ -985,6 +985,15 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
     result=[]
     for contract in contracts:
         m=raw_for(contract)
+        if m.get('ended') is True or event.get('ended') is True:continue
+        is_live=m.get('live') is True or event.get('live') is True
+        lifecycle_end=discovery_time(poly_end_date(m))
+        game_start=discovery_time(m.get('gameStartTime') or event.get('gameStartTime'))
+        if game_start is not None:
+            duration=poly_live_duration(event,m)
+            if duration is not None:lifecycle_end=game_start+duration*60
+        if not is_live and lifecycle_end is not None and lifecycle_end<=now:continue
+        if str(m.get('umaResolutionStatus') or '').lower() in ('proposed','disputed','resolved','settled') or str(m.get('resolutionStatus') or '').lower()=='resolved':continue
         spread=poly_discovery_spread(m)
         change=discovery_number(m.get('oneDayPriceChange'))
         volume=poly_discovery_volume(m)
@@ -1011,7 +1020,7 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
         if sport and snapshot['category'] in ('Sports','Unknown','Esports'):snapshot['sport_label']=sport
         ended=m.get('ended') is True or event.get('ended') is True
         live=m.get('live') is True or event.get('live') is True
-        snapshot['notification_status']=priority[1] if priority is not None else ('Awaiting Resolution' if ended else 'Live' if live else 'Overdue' if common['end'] is not None and common['end']<=now else 'Active')
+        snapshot['notification_status']=priority[1] if priority is not None else ('Live' if live else 'Active')
         game_id=event.get('gameId') or m.get('gameId')
         snapshot['live_capable']=bool(game_id or live or (sport and (event.get('gameStartTime') or m.get('gameStartTime'))))
         if priority is not None:snapshot['priority_label']=priority[1]

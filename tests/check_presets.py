@@ -517,8 +517,9 @@ base={'closed':False,'acceptingOrders':True,'endDate':'2026-12-17T08:00:00Z'}
 from app import discovery_time
 now=discovery_time('2026-12-17T00:00:00Z')
 priorities=[poly_end_priority({'ended':True},base,now,1),poly_end_priority({'live':True},dict(base,endDate='2026-12-16T08:00:00Z'),now,1),poly_end_priority({},dict(base,endDate='2026-12-16T08:00:00Z'),now,1),poly_end_priority({},base,now,1)]
-assert [p[1] for p in priorities]==['Awaiting Resolution','Live','Overdue','Active']
-assert [p[0] for p in priorities]==sorted(p[0] for p in priorities)
+assert priorities[0] is None and priorities[2] is None
+assert [p[1] for p in priorities if p is not None]==['Live','Active']
+assert priorities[1][0]<priorities[3][0]
 assert poly_end_priority({},dict(base,acceptingOrders=False),now,1) is None
 assert poly_end_priority({},dict(base,endDate='2026-12-20T08:00:00Z'),now,1) is None
 cfg=discovery_config(json.dumps({'sort':'end_priority','direction':'asc','filters':{'end':1}}),'polymarket')
@@ -550,7 +551,7 @@ print('MATCHED OUTCOME SNAPSHOT CHECK: passed')
 
 assert poly_end_priority({},dict(base,umaResolutionStatus='disputed'),now,1) is None
 assert poly_end_priority({},dict(base,umaResolutionStatus='resolved'),now,1) is None
-assert poly_end_priority({'ended':True},base,now,1)[1]=='Awaiting Resolution'
+assert poly_end_priority({'ended':True},base,now,1) is None
 
 assert poly_end_priority({},dict(base,umaResolutionStatus='proposed'),now,1) is None
 assert poly_end_priority({'live':True},dict(base,endDate='2026-12-20T08:00:00Z'),now,1) is None
