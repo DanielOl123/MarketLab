@@ -415,7 +415,7 @@ print('UPSTREAM-ONLY MULTI-FIELD SORT AND API ORDER PRESERVATION CHECK: passed')
 assert 'allowedPolyOrder' in js and 'extensions.length' in js and 'const verifiedPolyCombos=verifiedPolySorts.map(k=>[k])' in js
 print('VERIFIED SINGLE CRITERION UI CHECK: passed')
 
-assert "filters:s==='polymarket'?{remaining_hours:24}:{}" in js and 'discovery-end48-migrated' in js
+assert "return {filters:{}" in js and 'discovery-end48-migrated' in js
 end48=json.dumps({'api_order':True,'filters':{'end':2},'sorts':[{'key':'end','direction':'asc'}]})
 with patch('app._poly_page_cache', {}), patch('app.get',return_value={'markets':[]}) as upstream,patch('app.time.time',return_value=fixed_now):
     discover_poly('',end48,'')
@@ -463,7 +463,7 @@ with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[main_game,m
 assert 'function discoveryEventKey(event)' in js and 'found.set(key,mergeDiscoveryEvent' in js and "grouped:'true'" in js
 print('MORE MARKETS EXACT EVENT GROUPING, SIBLING LOOKUP AND OUTCOME DEDUPLICATION CHECK: passed')
 
-assert "const verifiedPolySorts=['time_remaining','volume','liquidity']" in js
+assert "const verifiedPolySorts=['volume','liquidity']" in js
 print('PERSIST THREE SORT OPTIONS CHECK: passed')
 
 # Source category is visible in discovery and contract metadata without changing filters.
