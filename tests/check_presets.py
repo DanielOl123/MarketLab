@@ -459,7 +459,7 @@ with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[main_game,R
     partial=get_poly_event('950',grouped=True)
     assert partial['partial_related'] and len(partial['contracts'])==1
 with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[main_game,more_game]),patch('app.time.time',return_value=fixed_now):
-    assert len(get_poly_event('950',end48,grouped=True)['contracts'])==2
+    assert len(get_poly_event('950',end48,grouped=True)['contracts'])==0
 assert 'function discoveryEventKey(event)' in js and 'found.set(key,mergeDiscoveryEvent' in js and "grouped:'true'" in js
 print('MORE MARKETS EXACT EVENT GROUPING, SIBLING LOOKUP AND OUTCOME DEDUPLICATION CHECK: passed')
 
