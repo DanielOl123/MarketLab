@@ -613,15 +613,18 @@ assert not effective_cfg['api_order']
 assert [r['id'] for r in discovery_sort([{'id':'live','sort_value':2,'discovery_metrics':{'notification_status':'Live'}},{'id':'active','sort_value':1}],effective_cfg)]==['active','live']
 print('EFFECTIVE END DATE CHECK: passed')
 
-# Mandatory 24-hour effective window, including stricter user limits.
+# Optional effective end window, with no mandatory limit.
 from app import poly_effective_window
-for requested,expected in [(None,1),(3,1),(.25,.25)]:
+for requested,expected in [(None,None),(3,3),(.25,.25)]:
     cfg=discovery_config(json.dumps({'effective_end':True,'filters':{} if requested is None else {'end':requested}}),'polymarket')
-    assert cfg['filters']['end']==expected
+    assert cfg['filters'].get('end')==expected
 assert poly_effective_window(86400,0)
 assert not poly_effective_window(86401,0)
 assert not poly_effective_window(0,0)
 assert not poly_effective_window(None,0)
 assert poly_effective_window(21600,0,.25)
 assert not poly_effective_window(21601,0,.25)
-print('MANDATORY EFFECTIVE 24H WINDOW CHECK: passed')
+assert poly_effective_window(172800,0,2)
+assert not poly_effective_window(172801,0,2)
+assert "end:['End Date','number','Within (hours)',1]" in js
+print('OPTIONAL EFFECTIVE END WINDOW CHECK: passed')
