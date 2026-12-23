@@ -628,3 +628,7 @@ assert poly_effective_window(172800,0,2)
 assert not poly_effective_window(172801,0,2)
 assert "end:['End Date','number','Within (hours)',1]" in js
 print('OPTIONAL EFFECTIVE END WINDOW CHECK: passed')
+
+assert '<option value="end">End Date</option>' in html
+assert "key==='end'?cmp(resultMetric(a,key,dir),resultMetric(b,key,dir),dir)" in js
+print('RESULT END DATE SORT CHECK: passed')
