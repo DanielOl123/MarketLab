@@ -258,12 +258,12 @@ with patch('app._poly_page_cache', {}), patch('app.get',return_value={'events':[
 with patch('app._poly_page_cache', {}), patch('app.get',return_value=dated),patch('app.time.time',return_value=fixed_now):
     assert [c['question'] for c in get_poly_event('123',end_cfg)['contracts']]==['Nearest','Later']
 assert 'discoveryMetricsLine(event.discovery_metrics,' in js and 'discoveryMetricsLine(m.discovery_metrics,' in js
-assert dated_results[0]['discovery_metrics']['notification_status']=='Upcoming'
+assert dated_results[0]['discovery_metrics']['notification_status']=='Active'
 assert dated_results[0]['discovery_metrics']['live_capable'] is False
 from automation import notification_for_metrics
 assert notification_for_metrics({'notification_status':'Overdue'},fixed_now)['ready']
 assert notification_for_metrics({'notification_status':'Awaiting Resolution'},fixed_now)['ready']
-assert notification_for_metrics({'notification_status':'Upcoming','live_capable':True},fixed_now) is None
+assert notification_for_metrics({'notification_status':'Active','live_capable':True},fixed_now) is None
 assert notification_for_metrics({'notification_status':'Live','sport_label':'Football','sports_initial':{'period':'2H','elapsed':'85'}},fixed_now)['ready']
 assert notification_for_metrics({'notification_status':'Live','sport_label':'Football','sports_initial':{'period':'2H','elapsed':'70'}},fixed_now) is None
 print('FUTURE END SORT AND MATCHED CONTRACT METRICS CHECK: passed')
@@ -517,7 +517,7 @@ base={'closed':False,'acceptingOrders':True,'endDate':'2026-12-17T08:00:00Z'}
 from app import discovery_time
 now=discovery_time('2026-12-17T00:00:00Z')
 priorities=[poly_end_priority({'ended':True},base,now,1),poly_end_priority({'live':True},dict(base,endDate='2026-12-16T08:00:00Z'),now,1),poly_end_priority({},dict(base,endDate='2026-12-16T08:00:00Z'),now,1),poly_end_priority({},base,now,1)]
-assert [p[1] for p in priorities]==['Awaiting Resolution','Live','Overdue','Upcoming']
+assert [p[1] for p in priorities]==['Awaiting Resolution','Live','Overdue','Active']
 assert [p[0] for p in priorities]==sorted(p[0] for p in priorities)
 assert poly_end_priority({},dict(base,acceptingOrders=False),now,1) is None
 assert poly_end_priority({},dict(base,endDate='2026-12-20T08:00:00Z'),now,1) is None
