@@ -22,9 +22,15 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }}
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           # Use workflow creation time rather than runner start time.
           # A delayed runner must not miss its scheduled UTC hour.
+          if [[ "$EVENT" == push && "$HEAD_MESSAGE" == *'[skip kaggle]'* ]]; then
+            echo 'due=false' >> "$GITHUB_OUTPUT"
+            echo 'restart=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [[ "$EVENT" != schedule ]]; then
             echo 'due=true' >> "$GITHUB_OUTPUT"
             echo 'restart=false' >> "$GITHUB_OUTPUT"

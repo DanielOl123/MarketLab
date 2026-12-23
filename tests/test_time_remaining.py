@@ -1,0 +1,41 @@
+"""Time Remaining contract: Active lifespan, Live starts and configurable threshold."""
+import json
+from datetime import datetime,timezone
+from app import poly_time_remaining,discovery_config,poly_discovery_contracts
+NOW=datetime(2026,12,23,12,tzinfo=timezone.utc).timestamp()
+def market(**kw):
+    return {'id':'100','question':'Example','closed':False,'acceptingOrders':True,
+            'createdAt':'2026-12-22T12:00:00Z','endDate':'2026-12-23T13:00:00Z',
+            'clobTokenIds':['101','102'],'outcomes':['Yes','No'],
+            'outcomePrices':['0.5','0.5'],**kw}
+def cfg(n):
+    return discovery_config(json.dumps({'filters':{'time_remaining':n},
+            'sort':'time_remaining','direction':'asc'}),'polymarket')
+def test_active_remaining():
+    p=poly_time_remaining({},market(),NOW)
+    assert p['mode']=='Active' and round(p['percent'],2)==4
+    assert poly_time_remaining({},market(createdAt=None),NOW) is None
+    assert poly_time_remaining({},market(endDate='2026-12-22T12:00:00Z'),NOW) is None
+    assert poly_time_remaining({},market(acceptingOrders=False),NOW) is None
+def test_live_remaining():
+    m=market(live=True,gameStartTime='2026-12-23T11:00:00Z')
+    p=poly_time_remaining({'tags':[{'slug':'soccer'}]},m,NOW)
+    assert p['mode']=='Live' and p['percent']==50
+    assert poly_time_remaining({'tags':[{'slug':'nhl'}]},m,NOW)['percent']==60
+    assert poly_time_remaining({'tags':[{'slug':'tennis'}]},m,NOW)['percent']==round(100*120/180,8)
+    assert poly_time_remaining({'tags':[{'slug':'esports'}],'title':'BO3 Valorant'},m,NOW)['percent']==round(100*120/180,8)
+    assert poly_time_remaining({'title':'Presidential debate'},m,NOW)['percent']==50
+    assert poly_time_remaining({'tags':[{'slug':'soccer'}]},market(live=True,gameStartTime='2026-12-23T08:00:00Z',endDate='2026-12-22T00:00:00Z'),NOW)['percent']==0
+    assert poly_time_remaining({},m,NOW) is None
+    assert poly_time_remaining({'tags':[{'slug':'soccer'}]},market(live=True),NOW) is None
+def test_filter_and_sort():
+    e={'id':'123','title':'Example','tags':[{'slug':'soccer'}],'markets':[market(),market(id='200',endDate='2026-12-24T13:00:00Z',clobTokenIds=['201','202'])]}
+    found=poly_discovery_contracts(e,cfg(10),NOW)
+    assert len(found)==1 and found[0]['market_id']=='100'
+    assert found[0]['discovery_metrics']['time_remaining']==4
+    assert len(poly_discovery_contracts(e,cfg(0),NOW))==0
+    assert len(poly_discovery_contracts(e,cfg(100),NOW))==2
+    assert cfg(10)['sort']=='time_remaining'
+    try:cfg(101)
+    except Exception as exc:assert exc.status_code==400
+    else:raise AssertionError('Threshold above 100 allowed')

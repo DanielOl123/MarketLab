@@ -25,7 +25,7 @@ def load_config(db, prefs=None):
         else:
             filters[key] = float(value)
     return discovery_config(json.dumps({'filters': filters,
-        'sort': saved.get('sort','end_priority'), 'direction': saved.get('direction','asc'), 'sorts': saved.get('sorts'), 'api_order': saved.get('sort','end_priority')!='end_priority'}), 'polymarket')
+        'sort': saved.get('sort','time_remaining'), 'direction': saved.get('direction','asc'), 'sorts': saved.get('sorts'), 'api_order': saved.get('sort','time_remaining')!='time_remaining'}), 'polymarket')
 
 def notification_window(start, end, now, fraction=0.1):
     if not 0 < fraction <= 1:

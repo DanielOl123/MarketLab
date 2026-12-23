@@ -344,7 +344,7 @@ end12=json.dumps({'filters':{'end':.5},'sort':'end','direction':'asc'})
 with patch('app._poly_page_cache', {}), patch('app.get',return_value={'markets':[]}) as upstream,patch('app.time.time',return_value=fixed_now):
     discover_poly('',end12,'')
     assert not {'end_date_min','end_date_max','liquidity_num_min'} & upstream.call_args.args[1].keys()
-assert "end:['End','number','Within (hours)',2]" in js and "end_priority:'End Priority'" in js and "end:'End'" not in js and 'Number(v)/24' in js
+assert "end:['End','number','Within (hours)',2]" in js and "time_remaining:'Time Remaining'" in js and "end:'End'" not in js and 'Number(v)/24' in js
 assert 'discover-parallel' not in js and 'discover-parallel' not in Path('app.py').read_text()
 assert 'batch:first' not in js and 'Math.max(0,Math.max(650,Number(data.delay_ms)||650)-' in js
 print('SINGLE STREAM, CUSTOM END HOURS AND FIXED CUTOFF CHECK: passed')
@@ -415,7 +415,7 @@ print('UPSTREAM-ONLY MULTI-FIELD SORT AND API ORDER PRESERVATION CHECK: passed')
 assert 'allowedPolyOrder' in js and 'extensions.length' in js and 'const verifiedPolyCombos=verifiedPolySorts.map(k=>[k])' in js
 print('VERIFIED SINGLE CRITERION UI CHECK: passed')
 
-assert "filters:s==='polymarket'?{end:2}:{}" in js and 'discovery-end48-migrated' in js
+assert "filters:s==='polymarket'?{time_remaining:10}:{}" in js and 'discovery-end48-migrated' in js
 end48=json.dumps({'api_order':True,'filters':{'end':2},'sorts':[{'key':'end','direction':'asc'}]})
 with patch('app._poly_page_cache', {}), patch('app.get',return_value={'markets':[]}) as upstream,patch('app.time.time',return_value=fixed_now):
     discover_poly('',end48,'')
@@ -463,7 +463,7 @@ with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[main_game,m
 assert 'function discoveryEventKey(event)' in js and 'found.set(key,mergeDiscoveryEvent' in js and "grouped:'true'" in js
 print('MORE MARKETS EXACT EVENT GROUPING, SIBLING LOOKUP AND OUTCOME DEDUPLICATION CHECK: passed')
 
-assert "const verifiedPolySorts=['end_priority','volume','liquidity']" in js
+assert "const verifiedPolySorts=['time_remaining','volume','liquidity']" in js
 print('PERSIST THREE SORT OPTIONS CHECK: passed')
 
 # Source category is visible in discovery and contract metadata without changing filters.
@@ -534,8 +534,8 @@ assert "$('polyBack').onclick=()=>{closePolyPositions();$('results').hidden=!$('
 assert 'root.hidden=!ordered.length||' in js
 print('DISCOVERY MARKET NAVIGATION RETENTION CHECK: passed')
 
-assert "const polySortLabels={end_priority:" in js
-assert "const sort=s==='polymarket'?'end_priority'" in js
+assert "const polySortLabels={time_remaining:" in js
+assert "const sort=s==='polymarket'?'time_remaining'" in js
 print('END PRIORITY DEFAULT AND LEGACY END UI REMOVAL CHECK: passed')
 
 assert 'payload=discoveryPayload();if(q)payload=JSON.stringify' in js
@@ -561,13 +561,13 @@ assert 'function sortFoundResults(items)' in js and 'resultGroupPriority' not in
 assert {'liquidity','change'} <= set(dated_results[0]['discovery_metrics'])
 
 assert "rawRead('resultSortPreferences',{})" in js and "rawStore('resultSortPreferences'," in js
-assert "cmp(resultPriority(a),resultPriority(b),'asc')" in js and 'savedResultSort.direction' in js and 'savedResultSort.key' in js
+assert "key==='time_remaining'?'asc'" in js and 'savedResultSort.direction' in js and 'savedResultSort.key' in js
 
 from app import poly_remaining_start
 assert poly_remaining_start({'startDate':'2026-12-01'}, {'endDate':'2026-12-20','createdAt':'2026-11-01'}) == ('2026-12-01','event start')
 assert poly_remaining_start({}, {'endDate':'2026-12-20','startDate':'2026-12-21','createdAt':'2026-11-01'}) == ('2026-11-01','market creation')
 assert poly_remaining_start({}, {'endDate':'2026-12-20'}) == (None,None)
-assert 'remainingTimeLabel(metrics)' in js and 'Search order</option>' not in html
+assert 'remainingTimeLabel(metrics)' in js and 'Search order</option>' not in html and '<option value="time_remaining">Time Remaining</option>' in html
 print('REMAINING TIME METADATA CHECK: passed')
 
 from app import _SHARED_FIELDS
