@@ -7,7 +7,7 @@ import requests
 from automation import scan
 from telegram_bot import send_signal
 
-def reset_timer(db, interval):
+def reset_timer(db, interval, target_path='/api/automation/scan'):
     import uuid
     base=os.environ.get('QSTASH_URL','https://qstash-eu-central-1.upstash.io').rstrip('/')
     headers={'Authorization':'Bearer '+os.environ['QSTASH_TOKEN']}
@@ -16,7 +16,7 @@ def reset_timer(db, interval):
         token=uuid.uuid4().hex
         if interval is not None:
             due=math.ceil(time.time()+interval*60)
-            target=os.environ['MARKETLAB_AUTOMATION_URL'].rstrip('/')+'/api/automation/scan'
+            target=os.environ['MARKETLAB_AUTOMATION_URL'].rstrip('/')+target_path
             response=requests.post(base+'/v2/publish/'+target,headers={**headers,'Upstash-Not-Before':str(due),'Content-Type':'application/json'},json={'timer':token},timeout=(5,10))
             response.raise_for_status()
             db.mset({'marketlab:automation:timer-message':response.json()['messageId'],'marketlab:automation:timer-token':token,'marketlab:automation:next-scan':due})
@@ -53,7 +53,7 @@ def run_cycle(db, *, schedule=True, clock=time.time, manual=False):
     session=db.get('marketlab:automation:started')
     generation=db.get('marketlab:automation:manual-generation')
     def active():
-        return db.get('marketlab:automation:enabled')=='1' and not db.get('marketlab:automation:manual-owner') and db.get('marketlab:automation:manual-generation')==generation
+        return db.get('marketlab:automation:enabled')=='1' and db.get('marketlab:automation:started')==session and not db.get('marketlab:automation:manual-owner') and db.get('marketlab:automation:manual-generation')==generation
     if not manual and not active(): return {'stopped':True}
     db.set('marketlab:automation:stage','scanning')
     result = scan(db, clock=clock)

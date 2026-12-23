@@ -9,6 +9,9 @@ LEGACY_KEY = 'ml4-discovery-v1-polymarket'
 SETTINGS_KEY = 'marketlab:ui:v1'
 
 def load_config(db, prefs=None):
+    owner = db.get('marketlab:automation:owner-config')
+    if owner:
+        return discovery_config(json.loads(owner)['payload'], 'polymarket')
     raw = db.hget(SETTINGS_KEY, FILTER_KEY) or db.hget(SETTINGS_KEY, LEGACY_KEY)
     if not raw:
         raise ValueError('Save Polymarket filters in Market Lab first')
@@ -40,7 +43,7 @@ def notification_for_metrics(metrics, now, fraction=0.1, event_metrics=None):
         return {'due_at':now,'end_at':now+86400,'ready':True}
     if status=='Live':
         remaining=live_remaining(metrics)
-        if remaining is None or remaining>=fraction*100:return None
+        if remaining is None or remaining>fraction*100:return None
         return {'due_at':now,'end_at':now+86400,'ready':True}
     if metrics.get('live_capable') or event_metrics.get('live_capable'):
         return None
@@ -57,7 +60,8 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
     def preempted():
         return bool(db.get('marketlab:automation:manual-owner')) or db.get('marketlab:automation:manual-generation')!=generation
     config = load_config(db, prefs)
-    query=json.loads(db.hget(SETTINGS_KEY,'ml4-automationSearchQuery') or '""')
+    owner=db.get('marketlab:automation:owner-config')
+    query=json.loads(owner)['q'] if owner else json.loads(db.hget(SETTINGS_KEY,'ml4-automationSearchQuery') or '""')
     if query: config['api_order']=False
     snapshot_key='marketlab:automation:search-result'
     run_id=str(time.time_ns())
@@ -71,13 +75,13 @@ def scan(db=None, *, clock=time.time, sleep=time.sleep, max_pages=2000):
     reported = 0
     snapshot('scanning')
     for page in range(max_pages):
-        if preempted():return {'stopped':True,'scanned':scanned,'candidates':[]}
+        if preempted() or (owner and not active()):return {'stopped':True,'scanned':scanned,'candidates':[]}
         now = clock()
         from app import _poly_discovery_lock
         with _poly_discovery_lock:
-            if preempted():return {'stopped':True,'scanned':scanned,'candidates':[]}
+            if preempted() or (owner and not active()):return {'stopped':True,'scanned':scanned,'candidates':[]}
             items, next_cursor, count = poly_discovery_page(query, config, cursor, now)
-        if preempted():return {'stopped':True,'scanned':scanned,'candidates':[]}
+        if preempted() or (owner and not active()):return {'stopped':True,'scanned':scanned,'candidates':[]}
         items=enrich_poly_categories(items)
         scanned += count
         for item in items:

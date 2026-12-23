@@ -128,7 +128,7 @@ jobs:
           elif ! git cat-file -e "$rev:scripts/kaggle_bootstrap.py" 2>/dev/null && git cat-file -e "$TARGET_SHA:scripts/kaggle_bootstrap.py" 2>/dev/null; then
             echo 'One-time migration to universal Kaggle bootstrap'
             launch=true
-          elif git diff --quiet "$rev" "$TARGET_SHA" -- '*.py' 'requirements*.txt' 'pyproject.toml' 'uv.lock' 'poetry.lock' ':!tests/**' ':!scripts/kaggle_bootstrap.py' ':!scripts/prepare_kaggle_engine.py'; then
+          elif git diff --quiet "$rev" "$TARGET_SHA" -- '*.py' 'requirements*.txt' 'pyproject.toml' 'uv.lock' 'poetry.lock' ':!tests/**' ':!scripts/kaggle_bootstrap.py' ':!scripts/prepare_kaggle_engine.py' ':!render_entry.py' ':!render_automation.py' ':!automation.py' ':!automation_scheduler.py'; then
             echo 'Worker code unchanged; keeping current Kaggle session'
             launch=false
           else

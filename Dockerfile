@@ -7,4 +7,4 @@ RUN python scripts/generate_icons.py && PYTHONPATH=/app python tests/check_prese
 RUN printf '%s\\n' 'globalThis.MARKETLAB_POLY_SORT_FIELDS=["end"];' > static/poly-sort-capabilities.js && (timeout 75s env PYTHONPATH=/app python -u scripts/check_api_sort.py || echo 'API SORT PROBE INCOMPLETE')
 USER appuser
 EXPOSE 8000
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "render_entry:app", "--host", "0.0.0.0", "--port", "8000"]
