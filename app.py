@@ -890,7 +890,7 @@ def poly_live_duration(event,market):
     if has('hockey','nhl','ice hockey'):return 180 if has('playoffs','play-off','playoff') else 150
     if has('nba','wnba'):return 150
     if has('fiba','euroleague','eurocup'):return 120
-    if has('ncaa','ncaab','college basketball'):return 130
+    if has('ncaa','ncaab','cbb','college basketball'):return 130
     if has('basketball'):return 150
     if has('futsal'):return 90
     if has('soccer','football','premier league','bundesliga','laliga','la liga','serie a','ligue 1','champions league','uefa','epl','ucl'):
@@ -909,7 +909,7 @@ def poly_live_duration(event,market):
     return None
 
 def poly_time_remaining(event,market,now):
-    if not poly_tradeable(market):return None
+    if not poly_tradeable(market) or market.get('ended') is True or event.get('ended') is True:return None
     live=market.get('live') is True or event.get('live') is True
     if live:
         raw_start=market.get('gameStartTime') or event.get('gameStartTime')
@@ -923,10 +923,16 @@ def poly_time_remaining(event,market,now):
                 'start_source':'game start'}
     raw_start=market.get('createdAt')
     start=discovery_time(raw_start)
-    end=discovery_time(poly_end_date(market))
+    expected_end=poly_end_date(market)
+    game_start=discovery_time(market.get('gameStartTime') or event.get('gameStartTime'))
+    if game_start is not None:
+        minutes=poly_live_duration(event,market)
+        if minutes is None:return None
+        expected_end=datetime.fromtimestamp(game_start+minutes*60,timezone.utc).isoformat()
+    end=discovery_time(expected_end)
     if start is None or end is None or not start<end or now>=end:return None
-    return {'percent':round(max(0,min(100,100*(end-now)/(end-start))),8),
-            'hours':(end-now)/3600,'mode':'Active','start':raw_start,'expected_end':poly_end_date(market),
+    return {'percent':max(0.00000001,round(max(0,min(100,100*(end-now)/(end-start))),8)),
+            'hours':(end-now)/3600,'mode':'Active','start':raw_start,'expected_end':expected_end,
             'start_source':'market creation'}
 
 def poly_end_priority(event,m,now,days):
@@ -941,7 +947,7 @@ def poly_end_priority(event,m,now,days):
     if ended:rank,label=0,'Awaiting Resolution'
     elif live:rank,label=1,'Live'
     elif end<=now:rank,label=2,'Overdue'
-    else:rank,label=3,'Upcoming'
+    else:rank,label=3,'Active'
     return rank*10**12+end,label
 
 def poly_discovery_contracts(event,config,now=None,event_ranking=False):
@@ -1005,7 +1011,7 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
         if sport and snapshot['category'] in ('Sports','Unknown','Esports'):snapshot['sport_label']=sport
         ended=m.get('ended') is True or event.get('ended') is True
         live=m.get('live') is True or event.get('live') is True
-        snapshot['notification_status']=priority[1] if priority is not None else ('Awaiting Resolution' if ended else 'Live' if live else 'Overdue' if common['end'] is not None and common['end']<=now else 'Upcoming')
+        snapshot['notification_status']=priority[1] if priority is not None else ('Awaiting Resolution' if ended else 'Live' if live else 'Overdue' if common['end'] is not None and common['end']<=now else 'Active')
         game_id=event.get('gameId') or m.get('gameId')
         snapshot['live_capable']=bool(game_id or live or (sport and (event.get('gameStartTime') or m.get('gameStartTime'))))
         if priority is not None:snapshot['priority_label']=priority[1]

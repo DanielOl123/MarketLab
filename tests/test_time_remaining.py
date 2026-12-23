@@ -4,10 +4,10 @@ from datetime import datetime,timezone
 from app import poly_time_remaining,discovery_config,poly_discovery_contracts
 NOW=datetime(2026,12,23,12,tzinfo=timezone.utc).timestamp()
 def market(**kw):
-    return {'id':'100','question':'Example','closed':False,'acceptingOrders':True,
+    return {**{'id':'100','question':'Example','closed':False,'acceptingOrders':True,
             'createdAt':'2026-12-22T12:00:00Z','endDate':'2026-12-23T13:00:00Z',
             'clobTokenIds':['101','102'],'outcomes':['Yes','No'],
-            'outcomePrices':['0.5','0.5'],**kw}
+            'outcomePrices':['0.5','0.5']},**kw}
 def cfg(n):
     return discovery_config(json.dumps({'filters':{'time_remaining':n},
             'sort':'time_remaining','direction':'asc'}),'polymarket')
@@ -51,3 +51,16 @@ def test_remaining_hours():
     c['filters']['remaining_hours']=1
     assert len(poly_discovery_contracts(e,c,NOW))==1
     assert discovery_config(json.dumps({'filters':{'remaining_hours':2}}),'polymarket')['filters']['remaining_hours']==2
+
+
+def test_scheduled_match_uses_same_expected_end_as_live():
+    e={'slug':'cbb-ohio-robms-2026-12-23'}
+    m=market(gameStartTime='2026-12-23T13:00:00Z',endDate='2026-12-23T12:00:00Z')
+    active=poly_time_remaining(e,m,NOW)
+    assert active['mode']=='Active' and abs(active['hours']-190/60)<1e-8
+    live=poly_time_remaining(e,{**m,'live':True},NOW+3600)
+    assert live['mode']=='Live' and live['percent']==100
+    assert active['expected_end']==live['expected_end']
+    assert poly_time_remaining(e,{**m,'ended':True},NOW) is None
+    assert poly_time_remaining({},m,NOW) is None
+    assert poly_time_remaining({'tags':[{'slug':'nba'}]},market(),NOW)['hours']==1
