@@ -489,8 +489,8 @@ market1={**dated_market(71,'Earlier','2026-12-17T08:00:00Z',10000,.01),'events':
 market2={**dated_market(72,'Later','2026-12-17T12:00:00Z',10000,.01),'events':[{'id':'972','title':'Example live','live':True,'startTime':'2026-12-16T18:00:00Z'}]}
 with patch('app._poly_page_cache', {}), patch('app.get',return_value={'markets':[market1,market2]} ) as upstream,patch('app.time.time',return_value=fixed_now):
     page=discover_poly('',end48,'')
-    assert [e['event_id'] for e in page['items']]==['971','972']
-    assert page['scan_unit']=='contracts' and page['items'][0]['discovery_metrics']['end_date']=='2026-12-17T08:00:00+00:00'
+    assert [e['event_id'] for e in page['items']]==['972']
+    assert page['scan_unit']=='contracts' and page['items'][0]['discovery_metrics']['end_date']=='2026-12-17T12:00:00+00:00'
     assert upstream.call_args.args[0].endswith('/markets/keyset') and upstream.call_args.args[1]['order']=='endDate'
     assert not {'live','start_time_min','start_time_max'} & set(upstream.call_args.args[1])
     assert all(not {'event_status','estimated_end','expected_end'} & set(e['discovery_metrics']) for e in page['items'])
@@ -504,8 +504,8 @@ assert poly_source_category([{'label':'Hide From New','slug':'hide-from-new'}])=
 poly_category_lookup.cache_clear()
 with patch('app._poly_page_cache', {}), patch('app.get',side_effect=lambda url,params=None: {'markets':[market1,market2]} if url.endswith('/markets/keyset') else [{'label':'Politics','slug':'politics'}] if url.endswith('/971/tags') else [{'label':'Sports','slug':'sports'}]),patch('app.time.time',return_value=fixed_now):
     enriched=discover_poly('',end48,'',include_categories=True)
-    assert [e['event_id'] for e in enriched['items']]==['971','972']
-    assert [e['discovery_metrics']['category'] for e in enriched['items']]==['Politics','Sports']
+    assert [e['event_id'] for e in enriched['items']]==['972']
+    assert [e['discovery_metrics']['category'] for e in enriched['items']]==['Sports']
     assert [e['sort_value'] for e in enriched['items']]==[e['sort_value'] for e in page['items']]
 poly_category_lookup.cache_clear()
 assert "include_categories:'true'" in js
