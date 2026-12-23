@@ -102,7 +102,7 @@ jobs:
         run: |
           if kaggle kernels status danya11434/marketlab-engine > /tmp/status 2>&1; then
             cat /tmp/status
-            if grep -Eiq 'complete|error|cancelled' /tmp/status; then
+            if grep -Eiq 'complete|error|cancelled|cancel_acknowledged' /tmp/status; then
               echo 'launch=true' >> "$GITHUB_OUTPUT"
             elif grep -Eiq 'running|queued|pending|initializing' /tmp/status; then
               mkdir -p /tmp/current-engine
