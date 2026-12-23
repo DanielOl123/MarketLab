@@ -111,10 +111,10 @@ def gamma_rate_bucket(url):
     path=url.split('?',1)[0].split('://',1)[-1].partition('/')[2]
     root=path.split('/',1)[0]
     # Conservative headroom below published per-IP limits.
-    if root=='markets':return root,24
-    if root=='events':return root,40
-    if root in ('tags','comments'):return root,16
-    if root=='public-search':return root,28
+    if root=='markets':return root,27
+    if root=='events':return root,45
+    if root in ('tags','comments'):return root,18
+    if root=='public-search':return root,31.5
     return 'other',16
 
 
