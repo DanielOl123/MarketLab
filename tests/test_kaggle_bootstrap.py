@@ -2,21 +2,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
-import subprocess
-from scripts.kaggle_bootstrap import approved_sha, heartbeat, PREFIX, redis_url, checkout_approved
+from scripts.kaggle_bootstrap import heartbeat, PREFIX, redis_url, checkout_main
 
 
 class KaggleBootstrap(unittest.TestCase):
-    def test_approval(self):
-        sha = "a" * 40
-        run = dict(head_branch="main", event="push", status="completed", conclusion="success", head_sha=sha)
-        self.assertEqual(approved_sha({"workflow_runs": [run]}), sha)
-        for key, value in (("head_branch", "feature"), ("event", "pull_request"), ("conclusion", "failure"), ("head_sha", "bad"), ("status", "in_progress")):
-            with self.assertRaises(RuntimeError):
-                approved_sha({"workflow_runs": [{**run, key: value}]})
-        with self.assertRaises(RuntimeError):
-            approved_sha({"workflow_runs": []})
-
     def test_heartbeat(self):
         sha = "a" * 40
         db = Mock()
@@ -43,16 +32,15 @@ class KaggleBootstrap(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 redis_url(tmp)
 
-    def test_ancestry_checked_before_checkout(self):
+    def test_checkout_main(self):
         sha = "a" * 40
         with patch("scripts.kaggle_bootstrap.subprocess.run") as run, patch(
             "scripts.kaggle_bootstrap.subprocess.check_output", return_value=sha + "\n"
         ):
-            checkout_approved(sha, Path("/tmp/mock-repo"))
-            self.assertEqual(run.call_args_list[1].args[0][-4:], ["merge-base", "--is-ancestor", sha, "origin/main"])
-            self.assertEqual(run.call_args_list[2].args[0][-3:], ["checkout", "--detach", sha])
-            run.reset_mock()
-            run.side_effect = [None, subprocess.CalledProcessError(1, ["git"])]
-            with self.assertRaises(subprocess.CalledProcessError):
-                checkout_approved(sha, Path("/tmp/mock-repo"))
-            self.assertEqual(run.call_count, 2)
+            self.assertEqual(checkout_main(Path("/tmp/mock-repo")), sha)
+            self.assertIn("main", run.call_args_list[0].args[0])
+            self.assertEqual(run.call_args_list[1].args[0][-3:], ["checkout", "--detach", sha])
+        with patch("scripts.kaggle_bootstrap.subprocess.run") as run, patch(
+            "scripts.kaggle_bootstrap.subprocess.check_output", return_value="invalid"
+        ), self.assertRaises(RuntimeError):
+            checkout_main(Path("/tmp/mock-repo"))

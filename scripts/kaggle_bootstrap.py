@@ -1,4 +1,4 @@
-"""Universal Kaggle worker cell: run only a successful main CI revision."""
+"""Universal Kaggle worker cell: run the current main revision."""
 import json
 import os
 from pathlib import Path
@@ -7,30 +7,9 @@ import subprocess
 import sys
 import tempfile
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
 
 REPO = "DanielOl123/MarketLab"
-CI_URL = f"https://api.github.com/repos/{REPO}/actions/workflows/render-build.yml/runs?branch=main&event=push&status=success&per_page=1"
 PREFIX = "marketlab:kaggle:full:v1:"
-
-
-def approved_sha(payload):
-    runs = payload.get("workflow_runs", [])
-    if not runs:
-        raise RuntimeError("No successful main CI run")
-    run = runs[0]
-    sha = run.get("head_sha", "")
-    if (run.get("head_branch"), run.get("event"), run.get("status"), run.get("conclusion")) != (
-        "main", "push", "completed", "success"
-    ) or not re.fullmatch(r"[0-9a-f]{40}", sha):
-        raise RuntimeError("Invalid CI approval")
-    return sha
-
-
-def latest_success():
-    request = Request(CI_URL, headers={"Accept": "application/vnd.github+json", "User-Agent": "MarketLab-Kaggle"})
-    with urlopen(request, timeout=30) as response:
-        return approved_sha(json.load(response))
 
 
 def redis_url(root):
@@ -83,24 +62,23 @@ def read_heartbeat(root):
         raise RuntimeError("Unable to read Redis heartbeat") from None
 
 
-def checkout_approved(sha, folder):
-    subprocess.run(["git", "clone", "--branch", "main", f"https://github.com/{REPO}.git", str(folder)], check=True)
-    subprocess.run(["git", "-C", str(folder), "merge-base", "--is-ancestor", sha, "origin/main"], check=True)
-    subprocess.run(["git", "-C", str(folder), "checkout", "--detach", sha], check=True)
+def checkout_main(folder):
+    subprocess.run(["git", "clone", "--branch", "main", "--single-branch", f"https://github.com/{REPO}.git", str(folder)], check=True)
     actual = subprocess.check_output(["git", "-C", str(folder), "rev-parse", "HEAD"], text=True).strip()
-    if actual != sha:
-        raise RuntimeError("Checkout does not match approved revision")
+    if not re.fullmatch(r"[0-9a-f]{40}", actual):
+        raise RuntimeError("Unable to determine main revision")
+    subprocess.run(["git", "-C", str(folder), "checkout", "--detach", actual], check=True)
+    return actual
 
 
 def launch():
-    sha = latest_success()
     config = redis_url("/kaggle/input")
     with tempfile.TemporaryDirectory(prefix="marketlab-") as tmp:
         folder = Path(tmp) / "repo"
-        checkout_approved(sha, folder)
+        sha = checkout_main(folder)
         subprocess.run([sys.executable, "-m", "pip", "install", "-r", "requirements.txt"], cwd=folder, check=True)
         env = dict(os.environ, MARKETLAB_SHARED_REDIS=config, MARKETLAB_WORKER_REVISION=sha)
-        print("Starting reviewed worker:", sha, flush=True)
+        print("Starting main worker:", sha, flush=True)
         subprocess.run([sys.executable, "kaggle_search.py"], cwd=folder, env=env, check=True)
 
 
