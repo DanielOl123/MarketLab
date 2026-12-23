@@ -631,7 +631,8 @@ print('OPTIONAL EFFECTIVE END WINDOW CHECK: passed')
 
 assert '<option value="end">End Date</option>' in html
 assert "Number(resultScore(b))-Number(resultScore(a))||cmp(resultStart(a),resultStart(b),'asc')||cmp(resultMetric(a,'end','asc'),resultMetric(b,'end','asc'),'asc')" in js
-assert 'format:statusLine' in js and 'score||null' in js
+assert 'format:statusLine' in js and "score+(progress===null?" in js
+assert 'Math.round((Date.now()/1000-start)/(end-start)*100)' in js
 print('RESULT END DATE SORT CHECK: passed')
 
 assert dated_results[0]['discovery_metrics']['game_start_time'] is None
