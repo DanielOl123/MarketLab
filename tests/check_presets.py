@@ -297,9 +297,9 @@ with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[{'markets':
     assert [v['event_id'] for v in second['items']]==['124','123']
     assert upstream.call_args_list[0].args[0].endswith('/markets/keyset')
     params=upstream.call_args_list[0].args[1]
-    assert params['order']=='endDate' and params['ascending']=='true' and params['end_date_min']=='2026-12-16T19:00:00+00:00'
+    assert params=={'closed':'false','limit':100,'order':'endDate','ascending':'true'}
     assert upstream.call_args_list[1].args[1]['after_cursor']=='A'
-    assert upstream.call_args_list[1].args[1]['end_date_min']==params['end_date_min']
+    assert upstream.call_args_list[1].args[1]=={**params,'after_cursor':'A'}
 with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[{'markets':[later],'next_cursor':'A'},{'markets':[early],'next_cursor':None}]),patch('app.time.time',return_value=fixed_now):
     first=discover_poly('',end_cfg,'')
     try:discover_poly('',end_cfg,first['next_cursor'])
@@ -338,12 +338,12 @@ with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[{'markets':
         second=discover_poly('',end72,first['next_cursor'])
     assert [v['event_id'] for v in second['items']]==['141'] and second['next_cursor'] is None
     params1=upstream.call_args_list[0].args[1];params2=upstream.call_args_list[1].args[1]
-    assert params1['limit']==100 and params1['end_date_max']=='2026-12-19T19:00:00+00:00'
-    assert params1['end_date_min']==params2['end_date_min'] and params1['end_date_max']==params2['end_date_max']
+    assert params1=={'closed':'false','limit':100,'order':'endDate','ascending':'true'}
+    assert params2=={**params1,'after_cursor':'A'}
 end12=json.dumps({'filters':{'end':.5},'sort':'end','direction':'asc'})
 with patch('app._poly_page_cache', {}), patch('app.get',return_value={'markets':[]}) as upstream,patch('app.time.time',return_value=fixed_now):
     discover_poly('',end12,'')
-    assert upstream.call_args.args[1]['end_date_max']=='2026-12-17T07:00:00+00:00'
+    assert not {'end_date_min','end_date_max','liquidity_num_min'} & upstream.call_args.args[1].keys()
 assert "end:['End','number','Within (hours)',2]" in js and "end_priority:'End Priority'" in js and "end:'End'" not in js and 'Number(v)/24' in js
 assert 'discover-parallel' not in js and 'discover-parallel' not in Path('app.py').read_text()
 assert 'batch:first' not in js and 'Math.max(0,Math.max(650,Number(data.delay_ms)||650)-' in js
@@ -371,7 +371,7 @@ with patch('app._poly_page_cache', {}), patch('app.get',return_value={'markets':
     upstream.return_value={'markets':[early,same_early,other]}
     ranked=discover_poly('',volume_first,'')['items']
     assert ranked[0]['event_id']=='123' and ranked[0]['matching_contract']=='Higher volume same date'
-    assert upstream.call_args.args[1]['end_date_max']=='2026-12-19T19:00:00+00:00'
+    assert not {'end_date_min','end_date_max','liquidity_num_min'} & upstream.call_args.args[1].keys()
 for bad in [[{'key':'end','direction':'asc'},{'key':'end','direction':'desc'}],[],[{'key':'not-real','direction':'asc'}]]:
     try:discovery_config(json.dumps({'sorts':bad}),'polymarket')
     except Exception as exc:assert exc.status_code==400
@@ -394,7 +394,7 @@ with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[{'markets':
     assert upstream.call_args_list[0].args[1]['order']=='endDate,volume24hr'
     assert upstream.call_args_list[1].args[1]['ascending']=='true'
     assert upstream.call_args_list[1].args[1]['after_cursor']=='A'
-    assert upstream.call_args_list[1].args[1]['end_date_max']=='2026-12-19T19:00:00+00:00'
+    assert not {'end_date_min','end_date_max','liquidity_num_min'} & upstream.call_args_list[1].args[1].keys()
 with patch('app._poly_page_cache', {}), patch('app.get',return_value={'markets':[same_high,same_low]}),patch('app.time.time',return_value=fixed_now):
     try:discover_poly('',api_cfg,'')
     except Exception as exc:assert exc.status_code==502 and exc.detail=='Polymarket returned inconsistent API ordering'
@@ -419,7 +419,7 @@ assert "filters:s==='polymarket'?{end:2}:{}" in js and 'discovery-end48-migrated
 end48=json.dumps({'api_order':True,'filters':{'end':2},'sorts':[{'key':'end','direction':'asc'}]})
 with patch('app._poly_page_cache', {}), patch('app.get',return_value={'markets':[]}) as upstream,patch('app.time.time',return_value=fixed_now):
     discover_poly('',end48,'')
-    assert upstream.call_args.args[1]['end_date_max']=='2026-12-18T19:00:00+00:00'
+    assert not {'end_date_min','end_date_max','liquidity_num_min'} & upstream.call_args.args[1].keys()
 print('48-HOUR DEFAULT AND API CUTOFF CHECK: passed')
 
 # Named search respects filters and never scans the global discovery universe or matches contract-only words.
