@@ -679,7 +679,7 @@ def discovery_config(raw,source):
         if any(k in seen for k in ('end_priority','time_remaining')) and (len(rules)!=1 or rules[0]['direction']!='asc'):raise ValueError()
         effective=source=='polymarket' and data.get('effective_end') is True
         if effective:
-            if 'end' in seen:api_order=False
+            if 'end' in seen or 'end' in result:api_order=False
         return {'filters':result,'sort':rules[0]['key'],'direction':rules[0]['direction'],'sorts':rules,'api_order':api_order,'effective_end':effective}
     except (ValueError,TypeError,KeyError):raise HTTPException(400,'Invalid filter or sort settings')
 def discovery_categories(event,market):
@@ -1115,6 +1115,52 @@ def market_discovery_params(order,ascending,after,config):
     if after:params['after_cursor']=after
     return params
 
+def poly_bounded_discovery_page(config,cursor,now):
+    import json
+    state=json.loads(cursor) if cursor else {'phase':'end','after':'','since':now,'last':None}
+    phase=state['phase'];since=state['since'];after=state['after'];last=state['last']
+    cutoff=since+config['filters']['end']*86400
+    order='endDate' if phase=='end' else 'gameStartTime'
+    params=market_discovery_params(order,True,after,config)
+    if phase=='end':params['end_date_max']=datetime.fromtimestamp(cutoff,timezone.utc).isoformat()
+    try:
+        data=get('https://gamma-api.polymarket.com/markets/keyset',params)
+        markets=data['markets'];next_after=data.get('next_cursor') or None
+        if not isinstance(markets,list) or (next_after and next_after==after):raise ValueError('Invalid bounded page')
+        result={};past=False
+        for m in markets:
+            stamp=discovery_time(poly_end_date(m) if phase=='end' else m.get('gameStartTime'))
+            if stamp is not None:
+                if last is not None and stamp<last:raise ValueError('Non-ascending bounded page')
+                last=stamp
+                if stamp>cutoff:past=True;continue
+            if phase=='game' and stamp is None:continue
+            if not poly_tradeable(m) or not poly_discovery_prefilter(m,config,since,discovery_time(poly_end_date(m))):continue
+            parents=m.get('events') or []
+            candidates=[(e,poly_event_summary(e)) for e in parents if isinstance(e,dict)]
+            if not candidates:
+                mid=str(m.get('id') or '')
+                if not mid.isdigit():continue
+                candidates=[({}, {'event_id':'m-'+mid,'label':str(m.get('question') or 'Market'),'closed':False,'end_date':poly_end_date(m)})]
+            for e,summary in candidates:
+                if not summary:continue
+                contracts=poly_discovery_contracts({**e,'title':summary['label'],'markets':[m]},config,since,event_ranking=True)
+                if not contracts:continue
+                representative=contracts[0]
+                ids=sorted({v['id'] for c in contracts for v in c['positions']})
+                item={**summary,'match_count':len(ids),'matched_position_ids':ids,'contracts':contracts,'sort_value':representative['sort_value'],'sort_values':representative['sort_values'],'discovery_metrics':representative['discovery_metrics'],'matching_contract':representative['question']}
+                eid=summary['event_id'];result[eid]=merge_market_discovery(result.get(eid),item,config)
+        if next_after and not past:
+            nxt={'phase':phase,'after':next_after,'since':since,'last':last}
+        elif phase=='end':
+            nxt={'phase':'game','after':'','since':since,'last':None}
+        else:nxt=None
+        return list(result.values()),json.dumps(nxt,separators=(',',':')) if nxt else None,len(markets)
+    except Exception:
+        # Unsupported ordering or invalid provider response: preserve completeness via original scan.
+        items,nxt,count=poly_market_discovery_page(config,None,since)
+        return items,json.dumps({'phase':'fallback','cursor':nxt}) if nxt else None,count
+
 def poly_market_discovery_page(config,cursor,now):
     import json
     after,since,last=market_discovery_cursor(cursor,now)
@@ -1265,6 +1311,13 @@ def poly_named_discovery_page(q,cursor):
     return result,next_cursor,len(events)
 
 def poly_discovery_page(q,config,cursor,now):
+    if config.get('effective_end') and 'end' in config['filters'] and not q.strip():
+        import json
+        state=json.loads(cursor) if cursor else {}
+        if state.get('phase')=='fallback':
+            items,nxt,count=poly_market_discovery_page(config,state['cursor'],now)
+            return items,json.dumps({'phase':'fallback','cursor':nxt}) if nxt else None,count
+        return poly_bounded_discovery_page(config,cursor,now)
     if config.get('api_order') and not q.strip():
         return poly_api_discovery_page(q,config,cursor,now)
     if discovery_market_mode(q,config):return poly_market_discovery_page(config,cursor,now)

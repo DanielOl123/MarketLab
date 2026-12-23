@@ -634,3 +634,6 @@ assert "key==='end'?cmp(resultMetric(a,key,dir),resultMetric(b,key,dir),dir)" in
 print('RESULT END DATE SORT CHECK: passed')
 
 assert dated_results[0]['discovery_metrics']['game_start_time'] is None
+
+# Effective date filters must use local ranking, even when native order was requested.
+assert not discovery_config(json.dumps({'effective_end':True,'api_order':True,'filters':{'end':1},'sort':'volume','direction':'desc'}),'polymarket')['api_order']
