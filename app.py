@@ -1067,7 +1067,7 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
         if snapshot['live_capable']:
             snapshot['sports_slug']=str(event.get('slug') or '')
             snapshot['sports_game_id']=str(game_id or '')
-            snapshot['sports_initial']={k:event[k] for k in ('score','period','elapsed','ended','league','leagueAbbreviation') if event.get(k) is not None}
+            snapshot['sports_initial']={k:source[k] for source in (m,event) for k in ('score','period','elapsed','status','live','ended','turn','finishedAt','homeTeam','awayTeam','league','leagueAbbreviation','gameId','sportradarGameId','gameStartTime','slug','gameStatus','gameScore','gamePeriod','gameClock','sportsData','stats','statistics') if source.get(k) is not None}
         positions=[]
         for pos in contract['positions']:
             metrics={**common,'price':pos['price']*100 if pos['price'] is not None else None}

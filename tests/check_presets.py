@@ -660,3 +660,6 @@ assert 'paint:paintStatus' in js
 
 assert "add(['● LIVE',discoveryScoreParts(d)].filter(Boolean).join(' · '),'#34d399','700')" in js
 assert 'Score unavailable' not in js
+
+assert 'Sports Data' in js and 'websocket:_raw||null' in js
+assert '[d.score,d.period,d.elapsed,d.status,d.turn]' in js
