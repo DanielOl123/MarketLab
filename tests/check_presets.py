@@ -644,3 +644,5 @@ assert not discovery_config(json.dumps({'effective_end':True,'api_order':True,'f
 assert 'volumes.reduce((a,b)=>a+b,0)' in js
 assert 'market_count:contracts.length' in js
 assert 'mergeSnapshotContracts(event.contracts)' in js
+
+assert '<option value="volume24h" selected>Volume 24h</option><option value="end">End Date</option></select>' in html
