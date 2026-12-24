@@ -646,3 +646,6 @@ assert 'market_count:contracts.length' in js
 assert 'mergeSnapshotContracts(event.contracts)' in js
 
 assert '<option value="volume24h" selected>Volume 24h</option><option value="end">End Date</option></select>' in html
+
+assert "if(!Number.isInteger(metrics.market_count)){first.textContent=[statusLine()," in js
+assert 'second.remove()' in js
