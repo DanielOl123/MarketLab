@@ -657,3 +657,5 @@ assert "key==='end'?Number(discoveryIsLive(b.discovery_metrics))-Number(discover
 
 assert 'function discoveryScoreParts(d)' in js
 assert 'paint:paintStatus' in js
+
+assert 'Score unavailable' in js and '0{3}' in js
