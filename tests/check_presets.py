@@ -168,7 +168,7 @@ assert 'function nextQuotePreview(previous,bucket,stamp,price,maximum=1)' in js
 print('UNIFIED PROVIDER QUOTE CHECK: passed')
 
 from app import poly_event_summary,poly_event_contracts,search_poly_events,get_poly_event
-sample_event={'id':'123','title':'Example match','slug':'example-match','markets':[{'id':'10','question':'Team A wins?','conditionId':'condition','clobTokenIds':'["111","112"]','outcomes':'["Yes","No"]','outcomePrices':'["0.4","0.6"]'},{'id':'11','question':'Draw?','clobTokenIds':['113','114'],'outcomes':['Yes','No'],'outcomePrices':['0.2','0.8']}]}
+sample_event={'id':'123','title':'Example match','slug':'example-match','markets':[{'id':'10','acceptingOrders':True,'question':'Team A wins?','conditionId':'condition','clobTokenIds':'["111","112"]','outcomes':'["Yes","No"]','outcomePrices':'["0.4","0.6"]'},{'id':'11','acceptingOrders':True,'question':'Draw?','clobTokenIds':['113','114'],'outcomes':['Yes','No'],'outcomePrices':['0.2','0.8']}]}
 assert poly_event_summary(sample_event)['event_id']=='123'
 contracts=poly_event_contracts(sample_event)
 assert len(contracts)==2 and len(contracts[0]['positions'])==2 and contracts[0]['positions'][1]['id']=='112'
@@ -649,3 +649,6 @@ assert '<option value="volume24h" selected>Volume 24h</option><option value="end
 
 assert "if(!Number.isInteger(metrics.market_count)){first.textContent=[statusLine()," in js
 assert 'second.remove()' in js
+
+assert poly_tradeable({'acceptingOrders':True})
+assert not poly_tradeable({}) and not poly_tradeable({'acceptingOrders':None})

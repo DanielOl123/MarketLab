@@ -479,7 +479,7 @@ def poly_search(q:str=Query(min_length=2,max_length=100)):
         j=get('https://gamma-api.polymarket.com/public-search',{'q':q,'limit_per_type':10});out=[]
         import json
         for event in j.get('events',[]) or []:
-            if not poly_tradeable(event):continue
+            if not poly_event_tradeable(event):continue
             for m in event.get('markets',[]) or []:
                 if not poly_tradeable(m):continue
                 tokens=m.get('clobTokenIds') or []; outcomes=m.get('outcomes') or []
@@ -491,8 +491,11 @@ def poly_search(q:str=Query(min_length=2,max_length=100)):
         return sorted(out,key=lambda item:item.get('closed',False))[:100]
     except Exception as e:raise HTTPException(502,str(e))
 
-def poly_tradeable(m):
+def poly_event_tradeable(m):
     return isinstance(m,dict) and not (m.get('closed') or m.get('archived') or m.get('active') is False or m.get('acceptingOrders') is False or m.get('enableOrderBook') is False)
+
+def poly_tradeable(m):
+    return poly_event_tradeable(m) and m.get('acceptingOrders') is True
 
 def poly_event_title_matches(title,q):
     terms=q.casefold().split()
@@ -514,7 +517,7 @@ def poly_group_label(event):
     return title
 
 def poly_event_summary(event):
-    if not poly_tradeable(event):return None
+    if not poly_event_tradeable(event):return None
     eid=str(event.get('id') or '')
     if not eid.isdigit() or len(eid)>30:return None
     title=poly_group_label(event)
@@ -523,7 +526,7 @@ def poly_event_summary(event):
     return {'event_id':eid,'label':title,'closed':bool(event.get('closed')),'end_date':poly_end_date(event),'group_key':'slug:'+group if group else 'id:'+eid,'category':discovery_category_label(event)}
 
 def poly_event_contracts(event):
-    if not poly_tradeable(event):return []
+    if not poly_event_tradeable(event):return []
     import json
     result=[]
     seen=set()
