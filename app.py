@@ -1222,10 +1222,10 @@ def poly_api_order_compare(left,right):
         if a<b:return -1
         if a>b:return 1
     return 0
-def poly_api_discovery_page(q,config,cursor,now):
+def poly_api_discovery_page(q,config,cursor,now,volume_scan=False):
     import json
-    keys=[r['key'] for r in config['sorts']]
-    asc=config['direction']=='asc';order=','.join(POLY_API_SORT[k] for k in keys)
+    keys=['volume'] if volume_scan else [r['key'] for r in config['sorts']]
+    asc=False if volume_scan else config['direction']=='asc';order=','.join(POLY_API_SORT[k] for k in keys)
     since=now;after='';last=None
     if cursor:
         state=json.loads(cursor);since=discovery_number(state['since']);after=state['after'];last=state['last']
@@ -1243,6 +1243,7 @@ def poly_api_discovery_page(q,config,cursor,now):
         vector=poly_api_sort_vector(m,keys)
         if last is not None and poly_api_order_compare(last,vector)*(1 if asc else -1)>0:raise ValueError('Polymarket returned inconsistent API ordering')
         last=vector
+        if volume_scan and vector[0] is not None and vector[0]<config['filters']['volume']:past_cutoff=True
         end=discovery_time(poly_end_date(m))
         if cutoff is not None and end is not None and end>cutoff:
             if keys[0]=='end' and asc:past_cutoff=True
@@ -1311,6 +1312,17 @@ def poly_named_discovery_page(q,cursor):
     return result,next_cursor,len(events)
 
 def poly_discovery_page(q,config,cursor,now):
+    if 'volume' in config['filters'] and not q.strip():
+        import json
+        state=json.loads(cursor) if cursor else {}
+        if state.get('phase')=='volume_fallback':
+            items,nxt,count=poly_market_discovery_page(config,state['cursor'],now)
+            return items,json.dumps({'phase':'volume_fallback','cursor':nxt}) if nxt else None,count
+        try:
+            return poly_api_discovery_page(q,config,cursor,now,volume_scan=True)
+        except (ValueError,HTTPException):
+            items,nxt,count=poly_market_discovery_page(config,None,now)
+            return items,json.dumps({'phase':'volume_fallback','cursor':nxt}) if nxt else None,count
     if config.get('effective_end') and 'end' in config['filters'] and not q.strip():
         import json
         state=json.loads(cursor) if cursor else {}
