@@ -10,6 +10,12 @@ class FullSearch(unittest.TestCase):
         self.assertEqual(calls,["","next"])
         self.assertEqual(len(result["items"]),2)
         self.assertEqual(result["scanned"],200)
+    def test_batches(self):
+        batches=[]
+        def page(*args):return {"items":[{"event_id":str(i)} for i in range(25)]}
+        result=scan("","",lambda:False,page,list,{"api_order":True},batch=batches.append)
+        self.assertEqual([len(b) for b in batches],[3,10,10,2])
+        self.assertEqual(len(result["items"]),25)
     def test_progress(self):
         updates=[]
         def page(*args):return {'items':[{'event_id':'1'}],'scanned':42,'scan_unit':'contracts'}

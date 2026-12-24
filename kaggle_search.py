@@ -1,4 +1,4 @@
-"""Full-search job protocol; one final result, no partial publication."""
+"""Full-search job protocol with incremental batches and authoritative final result."""
 import json, time, re, zlib, base64
 MAX_DECODED=64*1024*1024
 from fastapi import HTTPException
@@ -52,6 +52,8 @@ def status(db,job):
     if state=="pending":
         progress=db.get(k+":progress")
         if progress:response["progress"]=json.loads(progress)
+        batches=db.lrange(k+":batches",0,-1)
+        if batches:response["batches"]=[decode_result(b) for b in batches]
     return response
 
 def encode_result(result):
@@ -70,9 +72,18 @@ def decode_result(raw):
         return json.loads(data)
     return json.loads(raw)
 
-def scan(q,filters,stopped,page_fn,sort_fn,config,progress=None,enrich_fn=None):
+def scan(q,filters,stopped,page_fn,sort_fn,config,progress=None,enrich_fn=None,batch=None):
     found={};cursor="";seen=set();scanned=0
     began=time.monotonic();unit=None;pages=0
+    dirty={};published=False;last_batch=began
+    def flush(force=False):
+        nonlocal published,last_batch
+        if not batch or not dirty or stopped():return
+        while dirty:
+            limit=10 if published else 3
+            if len(dirty)<limit and not force and time.monotonic()-last_batch<3:return
+            keys=list(dirty)[:limit]
+            batch([dirty.pop(k) for k in keys]);published=True;last_batch=time.monotonic()
     def report(stage):
         elapsed=max(0,time.monotonic()-began)
         if progress:progress({"stage":stage,"scanned":scanned,"matches":len(found),"unit":unit,"pages":pages,"elapsed":round(elapsed,1),"rate":round(scanned/max(elapsed,.001),1)})
@@ -92,6 +103,8 @@ def scan(q,filters,stopped,page_fn,sort_fn,config,progress=None,enrich_fn=None):
                     contracts[mid]={**c,"positions":list(positions.values())}
                 item={**rep,"matched_position_ids":ids,"match_count":len(ids),"contracts":list(contracts.values())}
             found[ident]=item
+            dirty[ident]=item
+            flush()
         scanned+=page.get("scanned",0)
         unit=page.get("scan_unit","events");pages+=1
         report("scanning")
@@ -126,6 +139,7 @@ def scan(q,filters,stopped,page_fn,sort_fn,config,progress=None,enrich_fn=None):
             until=started+max(.1,page.get("delay_ms",650)/1000)
             while time.monotonic()<until:
                 if stopped():return None
+                flush()
                 time.sleep(min(.2,max(0,until-time.monotonic())))
         if pending is not None:
             previous=await_page(pending)
@@ -133,6 +147,7 @@ def scan(q,filters,stopped,page_fn,sort_fn,config,progress=None,enrich_fn=None):
             consume(previous)
     finally:
         if pool:pool.shutdown(wait=True,cancel_futures=True)
+    flush(force=True)
     report("finalizing")
     return {"state":"done","items":list(found.values()) if config.get("api_order") else sort_fn(found.values(),config),"scanned":scanned}
 
@@ -244,7 +259,14 @@ def serve(db,runtime=11*3600):
                         """,4,P+"lock",k+":cancel",k+":input",k+":progress",lock.local.token,json.dumps(p),TTL)
                         last_report=now
                     except Exception:pass # Telemetry must not interrupt search.
-                result=scan(**data,enrich_fn=enrich_poly_categories,progress=publish,stopped=stopped,page_fn=_discover_poly_page,sort_fn=discovery_sort,config=discovery_config(data["filters"],"polymarket"))
+                def publish_batch(items):
+                    db.eval("""
+                    if redis.call('GET',KEYS[1])==ARGV[1] and redis.call('EXISTS',KEYS[2])==0 and redis.call('EXISTS',KEYS[3])==1 then
+                        redis.call('RPUSH',KEYS[4],ARGV[2])
+                        redis.call('EXPIRE',KEYS[4],ARGV[3])
+                    end
+                    """,4,P+"lock",k+":cancel",k+":input",k+":batches",lock.local.token,encode_result(items),TTL)
+                result=scan(**data,batch=publish_batch,enrich_fn=enrich_poly_categories,progress=publish,stopped=stopped,page_fn=_discover_poly_page,sort_fn=discovery_sort,config=discovery_config(data["filters"],"polymarket"))
                 if result is None:
                     if cancelled:
                         owned_remove(db,lock,entry)
@@ -253,7 +275,7 @@ def serve(db,runtime=11*3600):
             except Exception as exc:
                 cause=getattr(exc,"__cause__",None) or getattr(exc,"__context__",None)
                 print("Search failed:",type(exc).__name__,"HTTP",getattr(exc,"status_code",None),"cause",type(cause).__name__,flush=True)
-                encoded=json.dumps({"state":"error","detail":"Kaggle search failed; no partial results published"})
+                encoded=json.dumps({"state":"error","detail":"Kaggle search failed; partial results may be incomplete"})
             if not stopped():
                 db.eval("""
                 if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end
