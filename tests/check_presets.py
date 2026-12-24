@@ -630,7 +630,8 @@ assert "end:['End Date','number','Within (hours)',1]" in js
 print('OPTIONAL EFFECTIVE END WINDOW CHECK: passed')
 
 assert '<option value="end">End Date</option>' in html
-assert "cmp(resultStart(a),resultStart(b),'asc')||cmp(resultMetric(a,'end','asc'),resultMetric(b,'end','asc'),'asc')" in js
+assert "cmp(resultMetric(a,key,dir),resultMetric(b,key,dir),dir)" in js
+assert "cmp(resultStart(a),resultStart(b),'asc')" not in js
 assert 'format:statusLine' in js and "score||null" in js
 print('RESULT END DATE SORT CHECK: passed')
 
