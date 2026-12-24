@@ -930,8 +930,6 @@ def poly_effective_window(end,now,days=1):
     return end is not None and now<end<=now+days*86400
 
 def poly_effective_end(event,market):
-    start=discovery_time(market.get('gameStartTime') or event.get('gameStartTime'))
-    if start is not None:return start+(poly_live_duration(event,market) or 180)*60
     return discovery_time(poly_end_date(market))
 
 def poly_live_capable(event,market):

@@ -605,7 +605,7 @@ print('SPORT LABEL AND ELAPSED DISPLAY CHECK: passed')
 from app import poly_effective_end,poly_tradeable
 start='2026-12-17T00:00:00Z'
 for sport,minutes in [('NBA',150),('NHL',165),('NFL',195),('soccer',120),('tennis BO5',240),('UFC',60),('unknown event',180)]:
-    assert poly_effective_end({}, {'gameStartTime':start,'category':sport,'endDate':'2030-01-01T00:00:00Z'})==discovery_time(start)+minutes*60
+    assert poly_effective_end({}, {'gameStartTime':start,'category':sport,'endDate':'2030-01-01T00:00:00Z'})==discovery_time('2030-01-01T00:00:00Z')
 assert poly_effective_end({}, {'endDate':start})==discovery_time(start)
 assert not poly_tradeable({'acceptingOrders':False,'closed':False})
 effective_cfg=discovery_config(json.dumps({'effective_end':True,'api_order':True,'sort':'end','direction':'asc'}),'polymarket')
@@ -630,9 +630,8 @@ assert "end:['End Date','number','Within (hours)',1]" in js
 print('OPTIONAL EFFECTIVE END WINDOW CHECK: passed')
 
 assert '<option value="end">End Date</option>' in html
-assert "Number(resultScore(b))-Number(resultScore(a))||cmp(resultStart(a),resultStart(b),'asc')||cmp(resultMetric(a,'end','asc'),resultMetric(b,'end','asc'),'asc')" in js
-assert 'format:statusLine' in js and "score+(progress===null?" in js
-assert 'Math.round((Date.now()/1000-start)/(end-start)*100)' in js
+assert "cmp(resultStart(a),resultStart(b),'asc')||cmp(resultMetric(a,'end','asc'),resultMetric(b,'end','asc'),'asc')" in js
+assert 'format:statusLine' in js and "score||null" in js
 print('RESULT END DATE SORT CHECK: passed')
 
 assert dated_results[0]['discovery_metrics']['game_start_time'] is None
