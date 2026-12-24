@@ -633,7 +633,6 @@ assert '<option value="end">End Date</option>' in html
 assert "cmp(resultMetric(a,key,dir),resultMetric(b,key,dir),dir)" in js
 assert "cmp(resultStart(a),resultStart(b),'asc')" not in js
 assert 'format:statusLine' in js
-assert "add('● LIVE','#34d399','700')" in js
 print('RESULT END DATE SORT CHECK: passed')
 
 assert dated_results[0]['discovery_metrics']['game_start_time'] is None
@@ -658,4 +657,6 @@ assert "key==='end'?Number(discoveryIsLive(b.discovery_metrics))-Number(discover
 assert 'function discoveryScoreParts(d)' in js
 assert 'paint:paintStatus' in js
 
-assert 'Score unavailable' in js and '0{3}' in js
+
+assert "add(['● LIVE',discoveryScoreParts(d)].filter(Boolean).join(' · '),'#34d399','700')" in js
+assert 'Score unavailable' not in js
