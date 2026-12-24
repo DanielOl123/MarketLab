@@ -632,7 +632,8 @@ print('OPTIONAL EFFECTIVE END WINDOW CHECK: passed')
 assert '<option value="end">End Date</option>' in html
 assert "cmp(resultMetric(a,key,dir),resultMetric(b,key,dir),dir)" in js
 assert "cmp(resultStart(a),resultStart(b),'asc')" not in js
-assert 'format:statusLine' in js and "score||null" in js
+assert 'format:statusLine' in js
+assert "const statusLine=()=>effective==='—'?'':'End Date: '+effective" in js
 print('RESULT END DATE SORT CHECK: passed')
 
 assert dated_results[0]['discovery_metrics']['game_start_time'] is None
