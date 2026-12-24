@@ -662,7 +662,7 @@ assert "add(['● LIVE',discoveryScoreParts(d)].filter(Boolean).join(' · '),'#3
 assert 'Score unavailable' not in js
 
 assert 'Sports Data' in js and 'websocket:_raw||null' in js
-assert '[d.score,d.period,d.elapsed,d.turn]' in js
+assert '[d.score,d.period,d.elapsed]' in js
 
 assert 'const state=d.liveState' in js and 'walk(state)' in js
 
