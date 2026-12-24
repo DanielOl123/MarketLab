@@ -57,7 +57,7 @@ jobs:
   deploy:
     needs: [cadence, preflight]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     env:
       KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
     steps:
@@ -72,6 +72,17 @@ jobs:
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           git checkout --detach "$sha"
           echo "TARGET_SHA=$sha" >> "$GITHUB_ENV"
+      - name: Require successful CI for target revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 60); do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$TARGET_SHA&event=push" --jq '.workflow_runs[0].conclusion // "pending"')
+            if [[ "$result" == success ]]; then exit 0; fi
+            if [[ "$result" != pending ]]; then echo "CI did not succeed: $result"; exit 1; fi
+            sleep 10
+          done
+          echo "CI not confirmed"; exit 1
       - name: Check Kaggle status and Redis heartbeat
         id: replacement
         env:

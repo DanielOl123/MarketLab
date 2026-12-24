@@ -1312,7 +1312,7 @@ def poly_named_discovery_page(q,cursor):
     return result,next_cursor,len(events)
 
 def poly_discovery_page(q,config,cursor,now):
-    if 'volume' in config['filters'] and not q.strip():
+    if config.get('effective_end') and 'volume' in config['filters'] and not q.strip():
         import json
         state=json.loads(cursor) if cursor else {}
         if state.get('phase')=='volume_fallback':
@@ -1320,7 +1320,7 @@ def poly_discovery_page(q,config,cursor,now):
             return items,json.dumps({'phase':'volume_fallback','cursor':nxt}) if nxt else None,count
         try:
             return poly_api_discovery_page(q,config,cursor,now,volume_scan=True)
-        except (ValueError,HTTPException):
+        except (ValueError,HTTPException,KeyError,TypeError):
             items,nxt,count=poly_market_discovery_page(config,None,now)
             return items,json.dumps({'phase':'volume_fallback','cursor':nxt}) if nxt else None,count
     if config.get('effective_end') and 'end' in config['filters'] and not q.strip():
