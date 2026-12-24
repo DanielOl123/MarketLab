@@ -633,7 +633,7 @@ assert '<option value="end">End Date</option>' in html
 assert "cmp(resultMetric(a,key,dir),resultMetric(b,key,dir),dir)" in js
 assert "cmp(resultStart(a),resultStart(b),'asc')" not in js
 assert 'format:statusLine' in js
-assert "const statusLine=()=>effective==='—'?'':'End Date: '+effective" in js
+assert "live?'● Live':null,score||null" in js
 print('RESULT END DATE SORT CHECK: passed')
 
 assert dated_results[0]['discovery_metrics']['game_start_time'] is None
@@ -652,3 +652,5 @@ assert 'second.remove()' in js
 
 assert poly_tradeable({'acceptingOrders':True})
 assert not poly_tradeable({}) and not poly_tradeable({'acceptingOrders':None})
+
+assert "key==='end'?Number(discoveryIsLive(b.discovery_metrics))-Number(discoveryIsLive(a.discovery_metrics))" in js
