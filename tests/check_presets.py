@@ -257,7 +257,7 @@ with patch('app._poly_page_cache', {}), patch('app.get',return_value={'events':[
     assert matched['sort_value']==dated_results[0]['sort_value']
 with patch('app._poly_page_cache', {}), patch('app.get',return_value=dated),patch('app.time.time',return_value=fixed_now):
     assert [c['question'] for c in get_poly_event('123',end_cfg)['contracts']]==['Nearest','Later']
-assert 'discoveryMetricsLine(event.discovery_metrics,' in js and 'discoveryMetricsLine(m.discovery_metrics,' in js
+assert 'discoveryMetricsLine(discoveryEventMetrics(event),' in js and 'discoveryMetricsLine(m.discovery_metrics,' in js
 assert dated_results[0]['discovery_metrics']['notification_status']=='Active'
 assert dated_results[0]['discovery_metrics']['effective_end_time']==1797508800
 assert dated_results[0]['discovery_metrics']['live_capable'] is False
@@ -640,3 +640,7 @@ assert dated_results[0]['discovery_metrics']['game_start_time'] is None
 
 # Effective date filters must use local ranking, even when native order was requested.
 assert not discovery_config(json.dumps({'effective_end':True,'api_order':True,'filters':{'end':1},'sort':'volume','direction':'desc'}),'polymarket')['api_order']
+
+assert 'volumes.reduce((a,b)=>a+b,0)' in js
+assert 'market_count:contracts.length' in js
+assert 'mergeSnapshotContracts(event.contracts)' in js
