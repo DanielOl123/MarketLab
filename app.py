@@ -1022,7 +1022,7 @@ def poly_discovery_contracts(event,config,now=None,event_ranking=False):
         if not config.get('effective_end') and not is_live and poly_live_capable(event,m):continue
         lifecycle_end=discovery_time(poly_end_date(m))
         game_start=next((t for t in (discovery_time(m.get('gameStartTime')),discovery_time(event.get('gameStartTime'))) if t is not None),None)
-        if config.get('effective_end') and game_start is not None and game_start>now:continue
+        if config.get('effective_end') and game_start is not None and (game_start>now or not is_live):continue
         if game_start is not None:
             duration=poly_live_duration(event,m)
             if duration is not None:lifecycle_end=game_start+duration*60
