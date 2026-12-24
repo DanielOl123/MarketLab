@@ -21,8 +21,8 @@ def test_live_remaining():
     m=market(live=True,gameStartTime='2026-12-23T11:00:00Z')
     p=poly_time_remaining({'tags':[{'slug':'soccer'}]},m,NOW)
     assert p['mode']=='Live' and p['percent']==50
-    assert poly_time_remaining({'tags':[{'slug':'nhl'}]},m,NOW)['percent']==60
-    assert poly_time_remaining({'tags':[{'slug':'tennis'}]},m,NOW)['percent']==round(100*120/180,8)
+    assert poly_time_remaining({'tags':[{'slug':'nhl'}]},m,NOW)['percent']==round(100*105/165,8)
+    assert poly_time_remaining({'tags':[{'slug':'tennis'}]},m,NOW)['percent']==round(100*90/150,8)
     assert poly_time_remaining({'tags':[{'slug':'esports'}],'title':'BO3 Valorant'},m,NOW)['percent']==round(100*120/180,8)
     assert poly_time_remaining({'title':'Presidential debate'},m,NOW)['percent']==50
     assert poly_time_remaining({'tags':[{'slug':'soccer'}]},market(live=True,gameStartTime='2026-12-23T08:00:00Z',endDate='2026-12-22T00:00:00Z'),NOW)['mode']=='Live'
@@ -64,3 +64,15 @@ def test_scheduled_match_uses_same_expected_end_as_live():
     assert poly_time_remaining(e,{**m,'ended':True},NOW) is None
     assert poly_time_remaining({},m,NOW) is None
     assert poly_time_remaining({'tags':[{'slug':'nba'}]},market(),NOW)['hours']==1
+
+
+def test_discovery_live_game_start_and_original_end():
+    c=discovery_config(json.dumps({'effective_end':True,'filters':{'end':1},'sort':'end','direction':'asc'}),'polymarket')
+    def found(**kw):
+        return poly_discovery_contracts({'id':'123','title':'Example','markets':[market(**kw)]},c,NOW,event_ranking=True)
+    assert found()
+    assert not found(gameStartTime='2026-12-23T11:00:00Z')
+    assert not found(live=True,gameStartTime='2026-12-23T12:30:00Z')
+    result=found(live=True,gameStartTime='2026-12-23T11:00:00Z')
+    assert result and result[0]['discovery_metrics']['notification_status']=='Live'
+    assert result[0]['discovery_metrics']['effective_end_time']==NOW+3600
