@@ -563,6 +563,7 @@ async function syncRemoteSettings(){
   }
  }catch(e){}finally{remoteSyncBusy=false}
 }
+window.marketlabAIContext={generation:()=>searchId,sports:metrics=>typeof sportsData==='function'?sportsData(metrics):{}};
 setInterval(syncRemoteSettings,3000);
 document.addEventListener('visibilitychange',syncRemoteSettings);
 
