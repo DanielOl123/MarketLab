@@ -433,7 +433,7 @@ with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[{'events':[
     second=discover_poly('EXAMPLE high',end48,first['next_cursor'])
     assert second['items']==[] and second['next_cursor'] is None
     assert all(c.args[0].endswith('/public-search') and c.args[1]['q']=='EXAMPLE high' and 'end_date_max' not in c.args[1] for c in upstream.call_args_list)
-assert 'Find an event' in html and "s==='polymarket'?'Find an event':'Find a market'" in js
+assert 'Find an event' not in html and 'aria-label="Source"' in html
 assert "if(s==='polymarket')return searchPolyDiscovery(q,gen)" in js and "eventPayload=payload" in js
 print('EXPLICIT EVENT TITLE SEARCH AND EMPTY GENERAL DISCOVERY CHECK: passed')
 
@@ -563,8 +563,8 @@ assert 'function sortFoundResults(items)' in js and 'resultGroupPriority' not in
 
 assert {'liquidity','change'} <= set(dated_results[0]['discovery_metrics'])
 
-assert "rawRead('resultSortPreferences',{})" in js and "rawStore('resultSortPreferences'," in js
-assert 'savedResultSort.direction' in js and 'savedResultSort.key' in js
+assert 'function saveSortSettings()' in js and 'id="resultSort"' not in html
+assert 'const key=discoveryState.sort,dir=discoveryState.direction' in js
 
 from app import poly_remaining_start
 assert poly_remaining_start({'startDate':'2026-12-01'}, {'endDate':'2026-12-20','createdAt':'2026-11-01'}) == ('2026-12-01','event start')
@@ -671,7 +671,7 @@ assert 'const state=d.liveState' in js and 'walk(state)' in js
 
 assert 'function aiLiveText(' in js and 'function aiRemainingDate(' in js
 
-assert 'function aiParseLeft(' in js and 'aiSortCompare(a,b)||' in js
+assert 'function aiParseLeft(' in js and "key==='end'?(aiSortCompare(a,b)||" in js
 assert 'local??entry.percent' in js
 
 assert 'function aiDateLeftLabel(p)' in js
@@ -683,3 +683,5 @@ assert 'function aiLiveCard(' in js and 'played_minutes' in js and 'remaining_mi
 assert 'class="search-ai-icon"' not in html
 
 assert 'aiLiveClock(m.game_start_time??d.gameStartTime)' in js and 'live-metrics' in js
+
+assert 'function aiLiveScore(d)' in js and 'live-scoreboard' in js
