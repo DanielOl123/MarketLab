@@ -668,3 +668,6 @@ assert 'const state=d.liveState' in js and 'walk(state)' in js
 
 
 assert 'function aiLiveText(' in js and 'function aiRemainingDate(' in js
+
+assert 'function aiParseLeft(' in js and 'aiSortCompare(a,b)||' in js
+assert 'local??entry.percent' in js
