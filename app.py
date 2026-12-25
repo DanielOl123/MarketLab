@@ -2136,7 +2136,14 @@ def ai_execute(data: dict):
         raise HTTPException(400,'Invalid AI request')
     if any(not isinstance(row,dict) or row.get('id')!=i for i,row in enumerate(rows)):
         raise HTTPException(400,'Invalid row identifiers')
-    context = json.dumps(rows,ensure_ascii=False)
+    import csv, io
+    buffer = io.StringIO(newline='')
+    fields = ('id','title','prices','volume','liquidity','end','live','display')
+    writer = csv.writer(buffer, lineterminator='\n')
+    writer.writerow(fields)
+    for row in rows:
+        writer.writerow([row.get(field, '') for field in fields])
+    context = buffer.getvalue() if rows else ''
     if len(context)>350000:
         raise HTTPException(413,'Too many results for one AI request; narrow your search')
     default_model, limit = _AI_MODELS[model]
@@ -2158,7 +2165,7 @@ def ai_execute(data: dict):
     try:
         response = requests.post('https://generativelanguage.googleapis.com/v1beta/models/'+model_id+':generateContent',
             headers={'x-goog-api-key':key},json={'systemInstruction':{'parts':[{'text':instruction}]},
-            'contents':[{'parts':[{'text':json.dumps({'task':prompt,'rows':rows},ensure_ascii=False)}]}],
+            'contents':[{'parts':[{'text':'Task: '+prompt+'\n\nSearch results (CSV; blank means unavailable):\n'+context}]}],
             'generationConfig':{'responseMimeType':'application/json'}},timeout=90)
         if response.status_code==429:
             raise HTTPException(429,'Gemini rate limit reached')
