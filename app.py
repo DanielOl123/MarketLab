@@ -2162,27 +2162,51 @@ def ai_execute(data: dict):
                    'Only update display text, never change underlying prices, scores, dates or market identifiers. '
                    'For analysis use answer and optional notes; for formatting use updates. Do not invent missing facts. '
                    'Use only supplied row IDs. Keep live text concise and preserve every known score and time.')
+    if not rows:
+        instruction = 'You are a helpful conversational assistant. Answer the user directly in their language. No search data is attached; do not request it unless the question actually requires market data.'
     try:
         response = requests.post('https://generativelanguage.googleapis.com/v1beta/models/'+model_id+':generateContent',
             headers={'x-goog-api-key':key},json={'systemInstruction':{'parts':[{'text':instruction}]},
-            'contents':[{'parts':[{'text':'Task: '+prompt+'\n\nSearch results (CSV; blank means unavailable):\n'+context}]}],
-            'generationConfig':{'responseMimeType':'application/json'}},timeout=90)
+            'contents':[{'parts':[{'text':prompt+('\n\nSearch results (CSV; blank means unavailable):\n'+context if rows else '')}]}],
+            'generationConfig':({'responseMimeType':'application/json','responseSchema':{'type':'OBJECT','properties':{'answer':{'type':'STRING'},'updates':{'type':'ARRAY','items':{'type':'OBJECT','properties':{'id':{'type':'INTEGER'},'title':{'type':'STRING'},'live':{'type':'STRING'},'note':{'type':'STRING'}},'required':['id']}}},'required':['answer','updates']}} if rows else {'responseMimeType':'text/plain'})},timeout=90)
         if response.status_code==429:
             raise HTTPException(429,'Gemini rate limit reached')
         if response.status_code==404:
             raise HTTPException(503,'Gemini model unavailable; check model ID or select another model')
         if not response.ok:
             raise HTTPException(502,'Gemini request failed ('+str(response.status_code)+')')
-        parts=response.json()['candidates'][0]['content']['parts']
-        result=json.loads(''.join(p.get('text','') for p in parts if not p.get('thought')))
-        if not isinstance(result,dict):raise ValueError('Invalid result')
+        payload = response.json()
+        candidates = payload.get('candidates') or []
+        if not candidates:
+            reason = payload.get('promptFeedback', {}).get('blockReason', 'NO_CANDIDATES')
+            raise HTTPException(502, 'Gemini returned no candidates: '+str(reason)[:80])
+        candidate = candidates[0]
+        finish = candidate.get('finishReason', 'UNKNOWN')
+        parts = candidate.get('content', {}).get('parts', [])
+        answer = ''.join(p.get('text','') for p in parts if not p.get('thought')).strip()
+        if not answer:
+            raise HTTPException(502, 'Gemini returned no text; finish reason: '+str(finish)[:80])
+        if not rows:
+            return {'answer':answer[:30000],'updates':[]}
+        try:
+            result = json.loads(answer)
+        except ValueError:
+            if finish == 'STOP':
+                return {'answer':answer[:30000],'updates':[],'warning':'Unstructured response; no display updates applied'}
+            raise HTTPException(502, 'Gemini returned incomplete or invalid JSON; finish reason: '+str(finish)[:80])
+        if not isinstance(result,dict):
+            raise HTTPException(502, 'Gemini returned an unexpected JSON structure')
         updates=[]
-        for item in result.get('updates',[]):
+        for item in (result.get('updates') or []):
             if isinstance(item,dict) and type(item.get('id')) is int and 0<=item['id']<len(rows):
                 updates.append({'id':item['id'],**{k:item[k][:1000] for k in ('title','live','note') if isinstance(item.get(k),str)}})
         return {'answer':str(result.get('answer',''))[:30000],'updates':updates}
-    except (requests.RequestException,ValueError,KeyError,IndexError,TypeError):
-        raise HTTPException(502,'Gemini response unavailable or invalid')
+    except requests.Timeout:
+        raise HTTPException(504,'Gemini request timed out')
+    except requests.RequestException as exc:
+        raise HTTPException(502,'Gemini connection error: '+type(exc).__name__)
+    except (ValueError,KeyError,IndexError,TypeError,AttributeError) as exc:
+        raise HTTPException(502,'Gemini response parsing error: '+type(exc).__name__)
 
 
 # Register catch-all static mount after every API route.
