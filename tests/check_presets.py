@@ -408,8 +408,7 @@ with patch('app._poly_page_cache', {}), patch('app.get',return_value={'markets':
 try:discovery_config(json.dumps({'api_order':True,'sorts':[{'key':'end','direction':'asc'},{'key':'volume','direction':'desc'}]}),'polymarket')
 except Exception as exc:assert exc.status_code==400
 else:raise AssertionError('Mixed direction accepted')
-assert ':sortFoundResults(config.api_order?items:sortDiscovery(items,config))' in js
-assert 'ordered=config.topTen?' in js and '.slice(0,10):sortFoundResults' in js
+assert 'ordered=sortFoundResults(config.api_order?items:sortDiscovery(items,config))' in js
 assert 'const representative=config.api_order?old:' in js
 assert 'api_order:discoverySource' in js and 'apiSortDirection' in html
 print('UPSTREAM-ONLY MULTI-FIELD SORT AND API ORDER PRESERVATION CHECK: passed')
@@ -435,7 +434,7 @@ with patch('app._poly_page_cache', {}), patch('app.get',side_effect=[{'events':[
     assert second['items']==[] and second['next_cursor'] is None
     assert all(c.args[0].endswith('/public-search') and c.args[1]['q']=='EXAMPLE high' and 'end_date_max' not in c.args[1] for c in upstream.call_args_list)
 assert 'Find an event' in html and "s==='polymarket'?'Find an event':'Find a market'" in js
-assert "if(s==='polymarket')return searchPolyDiscovery(q,gen,explicit&&!input)" in js and "eventPayload=payload" in js
+assert "if(s==='polymarket')return searchPolyDiscovery(q,gen)" in js and "eventPayload=payload" in js
 print('EXPLICIT EVENT TITLE SEARCH AND EMPTY GENERAL DISCOVERY CHECK: passed')
 
 # Exact slug grouping and sibling outcome deduplication.
