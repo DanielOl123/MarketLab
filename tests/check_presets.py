@@ -681,3 +681,5 @@ assert html.index('id="searchForm"') < html.index('id="aiToggle"') < html.index(
 
 assert 'function aiLiveCard(' in js and 'played_minutes' in js and 'remaining_minutes' in js
 assert 'class="search-ai-icon"' not in html
+
+assert 'aiLiveClock(m.game_start_time??d.gameStartTime)' in js and 'live-metrics' in js
