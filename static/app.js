@@ -314,7 +314,7 @@ $('searchSettingsToggle').onclick=()=>{const p=$('searchSettingsPanel');p.hidden
 async function searchPolyDiscovery(q,gen,topTen=false){
  rawStore('automationSearchQuery',q||'');
  let payload;try{payload=discoveryPayload();if(q)payload=JSON.stringify({...JSON.parse(payload),api_order:false})}catch(e){status(e.message,true);return}
- if(topTen){payload=JSON.stringify({...JSON.parse(payload),sort:'volume24h',direction:'desc',sorts:[{key:'volume24h',direction:'desc'}],api_order:false});$('sortToggle').textContent='Sort: Volume 24h ↓'}
+ if(topTen){payload=JSON.stringify({...JSON.parse(payload),sort:'volume',direction:'desc',sorts:[{key:'volume',direction:'desc'}],api_order:false});$('sortToggle').textContent='Sort: Volume 24h ↓'}
  const config={...JSON.parse(payload),topTen},eventPayload=payload;
  window.marketlabAutomation?.startManual();window.marketlabAutomation?.update();
  $('resultSort').hidden=true;resultSortContext=null;const found=new Map(),seen=new Set(),rendered=new Map();let cursor='',scanned=0,first=true;const controller=new AbortController();discoveryController=controller;setDiscoveryRunning(true);$('results').hidden=true;$('results').replaceChildren();status('Searching…');
