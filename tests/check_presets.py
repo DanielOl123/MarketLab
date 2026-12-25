@@ -666,3 +666,5 @@ assert '[d.score,d.period,d.elapsed]' in js
 
 assert 'const state=d.liveState' in js and 'walk(state)' in js
 
+
+assert 'function aiLiveText(' in js and 'function aiRemainingDate(' in js
