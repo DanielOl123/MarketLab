@@ -81,3 +81,6 @@
 
 /* Decorative AI affordance in the market search field. */
 .searchwrap form{position:relative}.searchwrap input{padding-right:44px}.search-ai-icon{position:absolute;right:8px;bottom:6px;width:26px;height:26px;display:grid;place-items:center;color:#93c5fd;pointer-events:none}
+
+#searchSettingsToggle{display:none!important}.search-ai-icon{pointer-events:auto!important;background:transparent!important;border:0!important;padding:0!important;cursor:pointer}
+#aiDialog{width:min(440px,calc(100vw - 24px));max-height:85dvh;overflow:auto;background:#10151d;color:#e5e7eb;border:1px solid #39465a;border-radius:12px;padding:12px;box-sizing:border-box}#aiDialog::backdrop{background:#0008}#aiDialog header,#aiDialog form{display:flex;align-items:center;gap:8px}#aiDialog header strong{flex:1}#aiDialog select{width:100%;margin:8px 0}#aiPrompts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}#aiDialog button{min-width:0;white-space:normal}#aiDialog input{flex:1;min-width:0}#aiAnswer{white-space:pre-wrap;overflow-wrap:anywhere;max-height:35vh;overflow:auto}#aiDialog .ai-actions{display:flex;justify-content:center;gap:8px;margin:6px 0}.ai-note{display:block;color:#93c5fd;white-space:normal}
