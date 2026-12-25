@@ -676,3 +676,5 @@ assert 'local??entry.percent' in js
 
 assert 'function aiDateLeftLabel(p)' in js
 assert 'aiRemainingDate(discoveryEventMetrics(e))' in js
+
+assert html.index('id="searchForm"') < html.index('id="aiToggle"') < html.index('id="refreshSearch"') < html.index('</form>',html.index('id="searchForm"'))
