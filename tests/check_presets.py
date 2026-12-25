@@ -631,8 +631,8 @@ assert not poly_effective_window(172801,0,2)
 assert "end:['End Date','number','Within (hours)',1]" in js
 print('OPTIONAL EFFECTIVE END WINDOW CHECK: passed')
 
-assert '<option value="end">End Date</option>' in html
-assert "cmp(resultMetric(a,key,dir),resultMetric(b,key,dir),dir)" in js
+assert "end:'End Date'" in js and 'id="sortRows"' in html
+assert "cmp(resultMetric(a,key,dir),resultMetric(b,key,dir))" in js
 assert "cmp(resultStart(a),resultStart(b),'asc')" not in js
 assert 'statusLine' in js
 print('RESULT END DATE SORT CHECK: passed')
@@ -646,7 +646,7 @@ assert 'volumes.reduce((a,b)=>a+b,0)' in js
 assert 'market_count:contracts.length' in js
 assert 'mergeSnapshotContracts(event.contracts)' in js
 
-assert '<option value="volume24h" selected>Volume 24h</option><option value="end">End Date</option></select>' in html
+assert "volume:'Volume 24h'" in js and 'Sort Results' not in html
 
 assert "if(!Number.isInteger(metrics.market_count)){first.textContent=[statusLine()," in js
 assert 'second.remove()' in js
@@ -654,13 +654,13 @@ assert 'second.remove()' in js
 assert poly_tradeable({'acceptingOrders':True})
 assert not poly_tradeable({}) and not poly_tradeable({'acceptingOrders':None})
 
-assert "key==='end'?Number(discoveryIsLive(b.discovery_metrics))-Number(discoveryIsLive(a.discovery_metrics))" in js
+assert "Number(discoveryIsLive(b.discovery_metrics))-Number(discoveryIsLive(a.discovery_metrics))" in js
 
 assert 'function discoveryScoreParts(d)' in js
 assert 'aiStatusPainters.set(first,paintStatus)' in js
 
 
-assert "add(['● LIVE',discoveryScoreParts(d)].filter(Boolean).join(' · '),'#34d399','700')" in js
+assert "first.append(aiLiveCard(aiLiveEntry(metrics),d,metrics))" in js
 assert 'Score unavailable' not in js
 
 assert 'Sports Data' in js and 'websocket:_raw||null' not in js
@@ -682,6 +682,6 @@ assert html.index('id="searchForm"') < html.index('id="aiToggle"') < html.index(
 assert 'function aiLiveCard(' in js and 'played_minutes' in js and 'remaining_minutes' in js
 assert 'class="search-ai-icon"' not in html
 
-assert 'aiLiveClock(m.game_start_time??d.gameStartTime)' in js and 'live-metrics' in js
+assert 'aiLiveClock(m.game_start_time??d.gameStartTime??m.start_date)' in js and 'live-metrics' in js
 
-assert 'function aiLiveScore(d)' in js and 'live-scoreboard' in js
+assert 'function aiLiveScore(d,m,entry)' in js and 'live-scoreboard' in js
