@@ -678,3 +678,6 @@ assert 'function aiDateLeftLabel(p)' in js
 assert 'aiRemainingDate(discoveryEventMetrics(e))' in js
 
 assert html.index('id="searchForm"') < html.index('id="aiToggle"') < html.index('id="refreshSearch"') < html.index('</form>',html.index('id="searchForm"'))
+
+assert 'function aiLiveCard(' in js and 'played_minutes' in js and 'remaining_minutes' in js
+assert 'class="search-ai-icon"' not in html
