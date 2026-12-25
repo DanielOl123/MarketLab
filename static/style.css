@@ -78,3 +78,6 @@
 .discovery-toolbar:has(>#searchSettingsToggle)>#sortToggle{overflow-wrap:anywhere;line-height:1.2}
 .discovery-toolbar:has(>#searchSettingsToggle)>#searchSettingsToggle{width:100%;padding:5px}
 @media(max-width:360px){.discovery-toolbar:has(>#searchSettingsToggle){grid-template-columns:auto minmax(0,1fr) 40px}.discovery-toolbar:has(>#searchSettingsToggle)>#sortToggle{grid-column:2/4}.discovery-toolbar:has(>#searchSettingsToggle)>#discoverSearch{grid-column:1/3}}
+
+/* Decorative AI affordance in the market search field. */
+.searchwrap form{position:relative}.searchwrap input{padding-right:44px}.search-ai-icon{position:absolute;right:8px;bottom:6px;width:26px;height:26px;display:grid;place-items:center;color:#93c5fd;pointer-events:none}
