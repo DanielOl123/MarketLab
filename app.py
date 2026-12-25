@@ -2125,8 +2125,7 @@ def ai_quota():
 
 @app.post('/api/ai/execute')
 def ai_execute(data: dict):
-    if os.getenv('MARKETLAB_PUBLIC') == '1':
-        raise HTTPException(403, 'AI unavailable in public mode')
+    # Public AI access is intentional; shared daily model quotas still apply.
     key = os.getenv('GEMINI_API_KEY')
     if not key:
         raise HTTPException(503, 'Gemini API key not configured')
