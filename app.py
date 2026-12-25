@@ -2111,8 +2111,17 @@ def ai_quota_key(model):
 
 @app.get('/api/ai/quota')
 def ai_quota():
-    db = shared_store()
-    return {'models': {k: {'remaining': max(0, limit-int(db.get(ai_quota_key(k)) or 0)), 'limit': limit} for k, (_,limit) in _AI_MODELS.items()}, 'estimated': True}
+    try:
+        db = shared_store()
+        return {'models': {k: {'remaining': max(0, limit-int(db.get(ai_quota_key(k)) or 0)), 'limit': limit} for k, (_,limit) in _AI_MODELS.items()}, 'estimated': True}
+    except HTTPException:
+        raise HTTPException(503, 'Quota storage not configured (MARKETLAB_SHARED_REDIS)')
+    except RedisError as exc:
+        raise HTTPException(503, 'Quota storage error: '+type(exc).__name__)
+    except (ValueError, TypeError):
+        raise HTTPException(500, 'Invalid stored quota counter')
+    except Exception as exc:
+        raise HTTPException(500, 'Quota calculation error: '+type(exc).__name__)
 
 @app.post('/api/ai/execute')
 def ai_execute(data: dict):
