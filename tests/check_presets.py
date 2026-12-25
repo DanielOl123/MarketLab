@@ -671,3 +671,6 @@ assert 'function aiLiveText(' in js and 'function aiRemainingDate(' in js
 
 assert 'function aiParseLeft(' in js and 'aiSortCompare(a,b)||' in js
 assert 'local??entry.percent' in js
+
+assert 'function aiDateLeftLabel(p)' in js
+assert 'aiRemainingDate(discoveryEventMetrics(e))' in js
