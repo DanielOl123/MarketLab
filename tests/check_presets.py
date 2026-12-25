@@ -586,7 +586,7 @@ assert "ws.send('pong')" in js
 print('SPORTS LIVE FEED CHECK: passed')
 
 assert 'function compactMoney(' in js and 'function compactEnd(' in js
-assert 'sportsNodes.set(first,' in js and 'el.append(first,second)' in js
+assert 'el.append(first,second)' in js and 'sports-api.polymarket.com/ws' not in js
 print('COMPACT DISCOVERY DISPLAY CHECK: passed')
 
 assert js.count('async function initializeMarketLab()') == 1
@@ -632,7 +632,7 @@ print('OPTIONAL EFFECTIVE END WINDOW CHECK: passed')
 assert '<option value="end">End Date</option>' in html
 assert "cmp(resultMetric(a,key,dir),resultMetric(b,key,dir),dir)" in js
 assert "cmp(resultStart(a),resultStart(b),'asc')" not in js
-assert 'format:statusLine' in js
+assert 'statusLine' in js
 print('RESULT END DATE SORT CHECK: passed')
 
 assert dated_results[0]['discovery_metrics']['game_start_time'] is None
@@ -655,13 +655,13 @@ assert not poly_tradeable({}) and not poly_tradeable({'acceptingOrders':None})
 assert "key==='end'?Number(discoveryIsLive(b.discovery_metrics))-Number(discoveryIsLive(a.discovery_metrics))" in js
 
 assert 'function discoveryScoreParts(d)' in js
-assert 'paint:paintStatus' in js
+assert 'aiStatusPainters.set(first,paintStatus)' in js
 
 
 assert "add(['● LIVE',discoveryScoreParts(d)].filter(Boolean).join(' · '),'#34d399','700')" in js
 assert 'Score unavailable' not in js
 
-assert 'Sports Data' in js and 'websocket:_raw||null' in js
+assert 'Sports Data' in js and 'websocket:_raw||null' not in js
 assert '[d.score,d.period,d.elapsed]' in js
 
 assert 'const state=d.liveState' in js and 'walk(state)' in js
