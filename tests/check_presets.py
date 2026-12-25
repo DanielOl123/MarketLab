@@ -580,10 +580,12 @@ assert not _SHARED_FIELDS.fullmatch('ml4-password')
 assert 'await loadShared();' in js and 'sharedWrite(prefix+k,v)' in js
 print('SHARED UI SETTINGS CHECK: passed')
 
-assert 'wss://sports-api.polymarket.com/ws' in js
+assert 'wss://sports-api.polymarket.com/ws' not in js
 assert "if(label==='Live')return sportsProgress" in js
-assert "ws.send('pong')" in js
-print('SPORTS LIVE FEED CHECK: passed')
+assert 'function connectSports(' not in js
+assert 'id="refreshSearch"' in html
+assert 'refresh:async()=>{' in js
+print('SPORTS MANUAL REFRESH CHECK: passed')
 
 assert 'function compactMoney(' in js and 'function compactEnd(' in js
 assert 'el.append(first,second)' in js and 'sports-api.polymarket.com/ws' not in js
